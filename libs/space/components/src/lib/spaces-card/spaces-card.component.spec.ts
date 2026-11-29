@@ -5,14 +5,18 @@ import { ToastController } from '@ionic/angular';
 import { SpacesCardComponent } from './spaces-card.component';
 import { RouterTestingModule } from '@angular/router/testing';
 import { Router } from '@angular/router';
-import { ISneatUserState, SneatUserService } from '@sneat/auth-core';
+import {
+  ISneatUserState,
+  SneatAuthStateService,
+  SneatUserService,
+} from '@sneat/auth-core';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { SpaceNavService, SpaceService } from '@sneat/space-services';
 import { UserRequiredFieldsService } from '@sneat/auth-ui';
 import { ErrorLogger } from '@sneat/core';
 import { AnalyticsService } from '@sneat/core';
-import { BehaviorSubject, Subject } from 'rxjs';
+import { BehaviorSubject, map, Subject } from 'rxjs';
 import { of, throwError } from 'rxjs';
 import { SNEAT_FIREBASE_AUTH } from '@sneat/core';
 import { Firestore } from 'firebase/firestore';
@@ -33,6 +37,38 @@ describe('SpacesCardComponent', () => {
     card.ngOnInit();
     TestBed.tick();
     return card;
+  }
+
+  // The spec emits user states; a signed-in state with a record is a ready
+  // account (userRecordStatus "ready", a permanent identity, a token) unless
+  // a test says otherwise, as isSneatAccountReady requires.
+  function normalised(us: ISneatUserState): ISneatUserState {
+    const user = us.user ? { isAnonymous: false, ...us.user } : us.user;
+    return {
+      ...us,
+      user,
+      ...(us.record && !us.userRecordStatus
+        ? { userRecordStatus: 'ready' as const }
+        : {}),
+    } as ISneatUserState;
+  }
+  function readyUserState() {
+    return userState$.pipe(map(normalised));
+  }
+  function authStateFromUser() {
+    return userState$.pipe(
+      map(normalised),
+      map((us) =>
+        us.status === 'authenticated' && us.user
+          ? {
+              status: 'authenticated',
+              loadingPhase: 'ready',
+              token: 'test-token',
+              user: us.user,
+            }
+          : { status: us.status },
+      ),
+    );
   }
 
   beforeEach(async () => {
@@ -68,7 +104,11 @@ describe('SpacesCardComponent', () => {
         { provide: UserRequiredFieldsService, useValue: { open: vi.fn() } },
         {
           provide: SneatUserService,
-          useValue: { userState: userState$, currentUserID: undefined },
+          useValue: { userState: readyUserState(), currentUserID: undefined },
+        },
+        {
+          provide: SneatAuthStateService,
+          useValue: { authState: authStateFromUser() },
         },
         {
           provide: ErrorLogger,
@@ -197,6 +237,7 @@ describe('SpacesCardComponent', () => {
       type: 'group',
       groupKind: 'housemates',
       title: 'New home',
+      requestID: expect.any(String),
     });
     expect(navigateToSpace).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'home-1', type: 'group' }),
@@ -226,7 +267,8 @@ describe('SpacesCardComponent', () => {
       fragment: '/',
       queryParams: {
         reason: 'Sign in to create this space',
-        reasonDetail: 'Your space name will be waiting when you return.',
+        reasonDetail:
+          'Your space name will be waiting when you return in this tab. A sign-in link opened elsewhere starts without it.',
       },
     });
     expect(signedOutCard.spaceName()).toBe('Our new home');
@@ -255,6 +297,7 @@ describe('SpacesCardComponent', () => {
       type: 'group',
       groupKind: 'housemates',
       title: 'Our new home',
+      requestID: expect.any(String),
     });
     expect(navigateToSpace).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'home-1', type: 'group' }),
@@ -325,12 +368,18 @@ describe('SpacesCardComponent', () => {
       type: 'group',
       groupKind: undefined,
       title: 'First space',
+      requestID: expect.any(String),
     });
     expect(createSpace).toHaveBeenNthCalledWith(2, {
       type: 'group',
       groupKind: undefined,
       title: 'Second space',
+      requestID: expect.any(String),
     });
+    // Each new space is its own request.
+    expect(createSpace.mock.calls[0][0].requestID).not.toBe(
+      createSpace.mock.calls[1][0].requestID,
+    );
     expect(navigateToSpace).toHaveBeenCalledTimes(2);
   });
 
@@ -618,5 +667,234 @@ describe('SpacesCardComponent', () => {
 
     expect(createSpace).not.toHaveBeenCalled();
     expect(navigateToLogin).toHaveBeenCalledTimes(1);
+  });
+
+  // --- Draft lifecycle (review of sneat-libs#95) ---
+
+  const draftKey = (path = '/', groupKind = 'housemates') =>
+    'sneat.pending-space-creation.v1:' +
+    encodeURIComponent(`spaces-card:${path}:group:${groupKind}`);
+
+  function seedDraft(fields: Record<string, unknown>): void {
+    sessionStorage.setItem(
+      draftKey(),
+      JSON.stringify({
+        request: {
+          type: 'group',
+          groupKind: 'housemates',
+          title: 'Seeded home',
+        },
+        returnTo: '/',
+        status: 'draft',
+        createdAt: Date.now(),
+        ...fields,
+      }),
+    );
+  }
+
+  type Card = {
+    spaceName: { (): string; set(value: string): void };
+    addSpace(): void;
+    adding(): boolean;
+    pendingCreation(): { status: string } | undefined;
+  };
+
+  it('forgets a guest draft after ten minutes', () => {
+    fixture.componentRef.destroy();
+    userState$.next({ status: 'notAuthenticated' });
+    seedDraft({ createdAt: Date.now() - 11 * 60 * 1000 });
+    const card = createCard('housemates') as unknown as Card;
+    expect(card.spaceName()).toBe('');
+    expect(sessionStorage.getItem(draftKey())).toBeNull();
+  });
+
+  it("drops a signed-in user's draft for another user and on sign-out", () => {
+    fixture.componentRef.destroy();
+    seedDraft({ ownerUid: 'alice' });
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'bob', isAnonymous: false },
+      record: { title: 'Bob', spaces: {} },
+    } as ISneatUserState);
+    const bobCard = createCard('housemates') as unknown as Card;
+    TestBed.tick();
+    expect(bobCard.spaceName()).toBe('');
+    expect(sessionStorage.getItem(draftKey())).toBeNull();
+
+    seedDraft({ ownerUid: 'alice' });
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'alice', isAnonymous: false },
+      record: { title: 'Alice', spaces: {} },
+    } as ISneatUserState);
+    const aliceCard = createCard('housemates') as unknown as Card;
+    TestBed.tick();
+    expect(aliceCard.spaceName()).toBe('Seeded home');
+    userState$.next({ status: 'notAuthenticated' });
+    TestBed.tick();
+    expect(aliceCard.spaceName()).toBe('');
+    expect(sessionStorage.getItem(draftKey())).toBeNull();
+  });
+
+  it('creates from memory when storage is blocked for a signed-in account', () => {
+    fixture.componentRef.destroy();
+    const setItem = vi
+      .spyOn(sessionStorage, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('storage blocked');
+      });
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'owner', isAnonymous: false },
+      record: { title: 'Owner', spaces: {} },
+    } as ISneatUserState);
+    const card = createCard('housemates') as unknown as Card;
+    card.spaceName.set('No storage home');
+    card.addSpace();
+    TestBed.tick();
+    expect(createSpace).toHaveBeenCalledTimes(1);
+    expect(createSpace.mock.calls[0][0].title).toBe('No storage home');
+    expect(setItem).toHaveBeenCalled(); // storage was tried, and refused
+    setItem.mockRestore();
+  });
+
+  it('tells a guest when the draft cannot be saved, and does not leave', () => {
+    fixture.componentRef.destroy();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+    const setItem = vi
+      .spyOn(sessionStorage, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('storage blocked');
+      });
+    userState$.next({ status: 'notAuthenticated' });
+    const card = createCard('housemates') as unknown as Card;
+    card.spaceName.set('Guest home');
+    card.addSpace();
+    TestBed.tick();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(TestBed.inject(ToastController).create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          'We could not save your space name before sign-in. Please try again.',
+      }),
+    );
+    setItem.mockRestore();
+  });
+
+  it('returns to the page path without its query or fragment', async () => {
+    fixture.componentRef.destroy();
+    const router = TestBed.inject(Router);
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/spaces?code=abc#top');
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    userState$.next({ status: 'notAuthenticated' });
+    const card = createCard('housemates') as unknown as Card;
+    card.spaceName.set('Path home');
+    card.addSpace();
+    TestBed.tick();
+    expect(navigate).toHaveBeenCalledWith(
+      ['login'],
+      expect.objectContaining({ fragment: '/spaces' }),
+    );
+    expect(sessionStorage.getItem(draftKey('/spaces'))).toContain('Path home');
+  });
+
+  it('clears an uncertain request once its Space appears', () => {
+    fixture.componentRef.destroy();
+    seedDraft({
+      status: 'submitting',
+      title: undefined,
+      request: { type: 'group', groupKind: 'housemates', title: 'Landed home' },
+    });
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'owner', isAnonymous: false },
+      record: {
+        title: 'Owner',
+        spaces: {
+          landed: {
+            title: 'Landed home',
+            type: 'group',
+            groupKind: 'housemates',
+          },
+        },
+      },
+    } as unknown as ISneatUserState);
+    const card = createCard('housemates') as unknown as Card;
+    TestBed.tick();
+    expect(card.pendingCreation()).toBeUndefined();
+    expect(sessionStorage.getItem(draftKey())).toBeNull();
+  });
+
+  it('reports an account record that failed to load', () => {
+    fixture.componentRef.destroy();
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'owner', isAnonymous: false },
+      userRecordStatus: 'failed',
+    } as ISneatUserState);
+    const card = createCard('housemates') as unknown as Card;
+    card.spaceName.set('Failed home');
+    card.addSpace();
+    TestBed.tick();
+    expect(createSpace).not.toHaveBeenCalled();
+    expect(card.adding()).toBe(false);
+    expect(TestBed.inject(ToastController).create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'We could not load your account. Please try again.',
+      }),
+    );
+  });
+
+  describe('rendered', () => {
+    function render(canAdd = true): HTMLElement {
+      fixture.componentRef.destroy();
+      const f = TestBed.createComponent(SpacesCardComponent);
+      f.componentInstance.spaceType = 'group';
+      f.componentInstance.groupKind = 'housemates';
+      f.componentInstance.canAdd = canAdd;
+      f.componentInstance.ngOnInit();
+      f.detectChanges();
+      TestBed.tick();
+      f.detectChanges();
+      return f.nativeElement as HTMLElement;
+    }
+    const buttons = (el: HTMLElement) =>
+      Array.from(el.querySelectorAll('ion-button')).map((b) =>
+        b.innerHTML.replace(/<[^>]*>/g, '').trim(),
+      );
+
+    it('opens the form for a guest and says sign-in comes at Create', () => {
+      userState$.next({ status: 'notAuthenticated' });
+      const el = render();
+      expect(el.innerHTML).toContain(
+        'You will sign in when you create the space.',
+      );
+      expect(el.querySelector('ion-input')).not.toBeNull();
+    });
+
+    it('offers no form to a guest when adding is off', () => {
+      userState$.next({ status: 'notAuthenticated' });
+      const el = render(false);
+      expect(el.innerHTML).toContain('Sign in to see your spaces.');
+      expect(el.querySelector('ion-input')).toBeNull();
+    });
+
+    it('lets a restored draft be discarded', () => {
+      userState$.next({ status: 'notAuthenticated' });
+      seedDraft({});
+      const el = render();
+      expect(el.innerHTML).toContain(
+        'Your space name is ready. Select Create to finish.',
+      );
+      expect(buttons(el)).toContain('Discard');
+    });
+
+    it('offers Start over for an uncertain request', () => {
+      userState$.next({ status: 'notAuthenticated' });
+      seedDraft({ status: 'submitting' });
+      const el = render();
+      expect(el.innerHTML).toContain('may still be finishing');
+      expect(buttons(el)).toContain('Start over');
+    });
   });
 });

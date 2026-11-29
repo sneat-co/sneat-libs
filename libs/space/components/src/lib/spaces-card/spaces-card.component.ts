@@ -34,25 +34,50 @@ import {
   IAnalyticsService,
   IIdAndBrief,
   isGroupKind,
-  isSpaceType,
   SpaceType,
 } from '@sneat/core';
 import { IUserSpaceBrief } from '@sneat/auth-models';
 import { ErrorLogger, IErrorLogger } from '@sneat/core';
 import { ICreateSpaceRequest, ISpaceContext } from '@sneat/space-models';
 import { SpaceNavService, SpaceService } from '@sneat/space-services';
-import { AuthStatuses, SneatUserService } from '@sneat/auth-core';
+import {
+  AuthStatuses,
+  isSneatAccountReady,
+  SneatAuthStateService,
+  SneatUserService,
+} from '@sneat/auth-core';
 import { SpacesListComponent } from '../spaces-list';
 
 const pendingSpaceCreationStorageKeyPrefix = 'sneat.pending-space-creation.v1:';
+/** A guest's typed name is kept only for a sign-in round trip. */
+const draftTtlMs = 10 * 60 * 1000;
+/** A possibly committed request is remembered for a day, then forgotten. */
+const submittingTtlMs = 24 * 60 * 60 * 1000;
 const activePendingSpaceCreationClaims = signal<ReadonlyMap<string, symbol>>(
   new Map(),
 );
 
 interface PendingSpaceCreation {
   readonly request: ICreateSpaceRequest;
+  /** The page path (no query or fragment) the draft belongs to. */
   readonly returnTo: string;
   readonly status: 'draft' | 'submitting';
+  /** When the draft was saved (ms since epoch); drafts expire. */
+  readonly createdAt: number;
+  /** The signed-in user the draft belongs to; unset for a guest draft. */
+  readonly ownerUid?: string;
+}
+
+/** The path of a router URL, without its query or fragment. */
+function returnPath(url: string): string {
+  return url.split(/[?#]/)[0] || '/';
+}
+
+function newRequestID(): string {
+  return (
+    globalThis.crypto?.randomUUID?.() ??
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  );
 }
 
 function pendingSpaceCreationStorageKey(
@@ -65,10 +90,19 @@ function pendingSpaceCreationStorageKey(
   )}`;
 }
 
+function isExpired(
+  pending: Pick<PendingSpaceCreation, 'status' | 'createdAt'>,
+  now: number,
+): boolean {
+  const ttl = pending.status === 'draft' ? draftTtlMs : submittingTtlMs;
+  return !(pending.createdAt <= now && now - pending.createdAt < ttl);
+}
+
 function readPendingSpaceCreation(
   returnTo: string,
   expectedType: SpaceType,
   expectedGroupKind: GroupKind | undefined,
+  now = Date.now(),
 ): PendingSpaceCreation | undefined {
   const storageKey = pendingSpaceCreationStorageKey(
     returnTo,
@@ -81,30 +115,52 @@ function readPendingSpaceCreation(
       return undefined;
     }
     const parsed = JSON.parse(value) as {
-      request?: { type?: unknown; groupKind?: unknown; title?: unknown };
+      request?: {
+        type?: unknown;
+        groupKind?: unknown;
+        title?: unknown;
+        requestID?: unknown;
+      };
       returnTo?: unknown;
       status?: unknown;
+      createdAt?: unknown;
+      ownerUid?: unknown;
     };
     const type = parsed.request?.type;
     const title = parsed.request?.title;
     const groupKind = parsed.request?.groupKind;
+    const requestID = parsed.request?.requestID;
+    const status = parsed.status;
+    const createdAt = parsed.createdAt;
     if (
-      !isSpaceType(type) ||
       type !== expectedType ||
       typeof title !== 'string' ||
       !title.trim() ||
       (groupKind !== undefined && !isGroupKind(groupKind)) ||
-      (groupKind !== undefined && type !== 'group') ||
+      (requestID !== undefined && typeof requestID !== 'string') ||
       parsed.returnTo !== returnTo ||
       groupKind !== expectedGroupKind ||
-      (parsed.status !== 'draft' && parsed.status !== 'submitting')
+      (status !== 'draft' && status !== 'submitting') ||
+      typeof createdAt !== 'number' ||
+      (parsed.ownerUid !== undefined && typeof parsed.ownerUid !== 'string')
     ) {
       return undefined;
     }
+    if (isExpired({ status, createdAt }, now)) {
+      sessionStorage.removeItem(storageKey);
+      return undefined;
+    }
     return {
-      request: { type, title, ...(groupKind ? { groupKind } : {}) },
+      request: {
+        type: expectedType,
+        title,
+        ...(groupKind ? { groupKind } : {}),
+        ...(requestID ? { requestID } : {}),
+      },
       returnTo,
-      status: parsed.status,
+      status,
+      createdAt,
+      ...(parsed.ownerUid ? { ownerUid: parsed.ownerUid as string } : {}),
     };
   } catch {
     return undefined;
@@ -139,17 +195,28 @@ function samePendingSpaceRequest(
   );
 }
 
+type PendingClaim =
+  { readonly claimed: PendingSpaceCreation } | { readonly busy: true };
+
+/**
+ * Claims a draft for creation by a signed-in, ready account. Storage is
+ * best-effort here: when the stored draft cannot be read or the claim cannot
+ * be written (storage blocked or full), the in-memory claim still guards this
+ * page. It is busy when another card holds the claim, or the stored record is
+ * a different or already submitting request.
+ */
 function claimPendingSpaceCreation(
   pending: PendingSpaceCreation,
   owner: symbol,
-): PendingSpaceCreation | undefined {
+  ownerUid: string,
+): PendingClaim {
   const storageKey = pendingSpaceCreationStorageKey(
     pending.returnTo,
     pending.request.type,
     pending.request.groupKind,
   );
   if (activePendingSpaceCreationClaims().has(storageKey)) {
-    return undefined;
+    return { busy: true };
   }
   const stored = readPendingSpaceCreation(
     pending.returnTo,
@@ -157,22 +224,25 @@ function claimPendingSpaceCreation(
     pending.request.groupKind,
   );
   if (
-    !stored ||
-    stored.status !== 'draft' ||
-    !samePendingSpaceRequest(stored, pending)
+    stored &&
+    (stored.status !== 'draft' || !samePendingSpaceRequest(stored, pending))
   ) {
-    return undefined;
+    return { busy: true };
   }
-  const claimed: PendingSpaceCreation = { ...stored, status: 'submitting' };
-  if (!writePendingSpaceCreation(claimed)) {
-    return undefined;
-  }
+  const claimed: PendingSpaceCreation = {
+    ...(stored ?? pending),
+    request: { ...pending.request, ...(stored?.request ?? {}) },
+    status: 'submitting',
+    createdAt: Date.now(),
+    ownerUid,
+  };
+  writePendingSpaceCreation(claimed);
   activePendingSpaceCreationClaims.update((claims) => {
     const updated = new Map(claims);
     updated.set(storageKey, owner);
     return updated;
   });
-  return claimed;
+  return { claimed };
 }
 
 function hasActivePendingSpaceCreationClaim(
@@ -293,6 +363,7 @@ export class SpacesCardComponent implements OnInit {
   private readonly navService = inject(SpaceNavService);
   private readonly router = inject(Router);
   private readonly userService = inject(SneatUserService);
+  private readonly authStateService = inject(SneatAuthStateService);
   private readonly spaceService = inject(SpaceService);
   private readonly analyticsService =
     inject<IAnalyticsService>(AnalyticsService);
@@ -301,6 +372,11 @@ export class SpacesCardComponent implements OnInit {
   private readonly addSpaceInput = viewChild<IonInput>('addSpaceInput');
 
   private readonly userState = toSignal(this.userService.userState);
+  private readonly authState = toSignal(this.authStateService.authState);
+  /** The shared readiness gate: a permanent identity with its record ready. */
+  private readonly accountReady = computed(() =>
+    isSneatAccountReady(this.authState(), this.userState()),
+  );
   protected readonly pendingCreation = signal<PendingSpaceCreation | undefined>(
     undefined,
   );
@@ -369,6 +445,9 @@ export class SpacesCardComponent implements OnInit {
       ? 'A previous creation request may still be finishing. Check your spaces before retrying.'
       : 'Your space name is ready. Select Create to finish.';
   });
+  protected readonly discardPendingCreationLabel = computed(() =>
+    this.pendingCreation()?.status === 'submitting' ? 'Start over' : 'Discard',
+  );
   protected readonly canDiscardPendingCreation = computed(() => {
     const pending = this.pendingCreation();
     return !!pending && !hasActivePendingSpaceCreationClaim(pending);
@@ -384,17 +463,64 @@ export class SpacesCardComponent implements OnInit {
         this.startAddingSpace();
       }
     });
-    effect(() => this.continuePendingCreation(this.pendingCreation()));
+    // A guest has no spaces list, so open the form for them too.
+    effect(() => {
+      if (this.signedOut() && this.canAdd && !this.showAdd()) {
+        this.startAddingSpace();
+      }
+    });
+    effect(() => {
+      this.accountReady(); // re-run when the account becomes ready
+      this.continuePendingCreation(this.pendingCreation());
+    });
+    // A draft saved by a signed-in user belongs to that user: drop it on
+    // sign-out or when another user is signed in.
+    effect(() => {
+      const pending = this.pendingCreation();
+      const userState = this.userState();
+      if (!pending?.ownerUid || !userState) {
+        return;
+      }
+      const uid = userState.user?.uid;
+      if (
+        userState.status === AuthStatuses.notAuthenticated ||
+        (!!uid && uid !== pending.ownerUid)
+      ) {
+        this.forgetPendingCreation(pending);
+      }
+    });
+    // A possibly committed request resolves itself once its Space appears.
+    effect(() => {
+      const pending = this.pendingCreation();
+      const spaces = this.spaces();
+      if (
+        pending?.status === 'submitting' &&
+        !this.creationStarted &&
+        !hasActivePendingSpaceCreationClaim(pending) &&
+        spaces?.some((s) => s.brief.title === pending.request.title)
+      ) {
+        this.forgetPendingCreation(pending);
+      }
+    });
   }
 
   public ngOnInit(): void {
     this.pendingCreation.set(
       readPendingSpaceCreation(
-        this.router.url,
+        returnPath(this.router.url),
         this.spaceType ?? 'team',
         this.groupKind,
       ),
     );
+  }
+
+  private forgetPendingCreation(pending: PendingSpaceCreation): void {
+    if (hasActivePendingSpaceCreationClaim(pending)) {
+      return;
+    }
+    removePendingSpaceCreation(pending);
+    this.pendingCreation.set(undefined);
+    this.spaceName.set('');
   }
 
   private navigateToSpace(space: ISpaceContext): void {
@@ -420,13 +546,24 @@ export class SpacesCardComponent implements OnInit {
       );
       return;
     }
+    const returnTo = returnPath(this.router.url);
+    // Finishing a restored draft keeps its request ID, so the server can
+    // recognise a repeat of the same submission.
+    const restored = this.pendingCreation();
+    const requestID =
+      restored?.status === 'draft' &&
+      restored.request.title === title &&
+      restored.request.requestID
+        ? restored.request.requestID
+        : newRequestID();
     const request: ICreateSpaceRequest = {
       type: this.spaceType ?? 'team',
       groupKind: this.groupKind,
       title,
+      requestID,
     };
     const existing = readPendingSpaceCreation(
-      this.router.url,
+      returnTo,
       request.type,
       request.groupKind,
     );
@@ -437,12 +574,19 @@ export class SpacesCardComponent implements OnInit {
       );
       return;
     }
+    const ready = this.accountReady();
     const pending: PendingSpaceCreation = {
       request,
-      returnTo: this.router.url,
+      returnTo,
       status: 'draft',
+      createdAt: Date.now(),
+      ...(ready && this.userState()?.user?.uid
+        ? { ownerUid: this.userState()?.user?.uid }
+        : {}),
     };
-    if (!writePendingSpaceCreation(pending)) {
+    // Storage is needed only to carry a guest's draft through sign-in; a
+    // signed-in, ready account creates from memory when storage is blocked.
+    if (!writePendingSpaceCreation(pending) && !ready) {
       this.presentToast(
         'We could not save your space name before sign-in. Please try again.',
         'danger',
@@ -462,7 +606,9 @@ export class SpacesCardComponent implements OnInit {
       return;
     }
     this.spaceName.set(pending.request.title ?? '');
-    this.showAdd.set(true);
+    if (this.canAdd) {
+      this.showAdd.set(true);
+    }
     if (!this.submittedHere) {
       return;
     }
@@ -475,17 +621,31 @@ export class SpacesCardComponent implements OnInit {
       userState.status !== AuthStatuses.authenticated ||
       userState.user?.isAnonymous
     ) {
-      if (this.submittedHere) {
-        this.navigateToLogin(pending.returnTo);
+      this.navigateToLogin(pending.returnTo);
+      return;
+    }
+    if (this.creationStarted) {
+      return;
+    }
+    if (!this.accountReady()) {
+      if (userState.userRecordStatus === 'failed') {
+        this.submittedHere = false;
+        this.adding.set(false);
+        this.presentToast(
+          'We could not load your account. Please try again.',
+          'danger',
+        );
       }
       return;
     }
-    if (!userState.record || this.creationStarted) {
-      return;
-    }
-
-    const claimed = claimPendingSpaceCreation(pending, this.creationClaimOwner);
-    if (!claimed) {
+    const uid = userState.user?.uid ?? '';
+    const claim = claimPendingSpaceCreation(
+      pending,
+      this.creationClaimOwner,
+      uid,
+    );
+    if (!('claimed' in claim)) {
+      this.submittedHere = false;
       this.adding.set(false);
       this.presentToast(
         'We could not reserve this space request. Please check the form and try again.',
@@ -494,8 +654,8 @@ export class SpacesCardComponent implements OnInit {
       return;
     }
     this.creationStarted = true;
-    this.pendingCreation.set(claimed);
-    this.createSpace(claimed);
+    this.pendingCreation.set(claim.claimed);
+    this.createSpace(claim.claimed);
   }
 
   private navigateToLogin(returnTo: string): void {
@@ -509,7 +669,8 @@ export class SpacesCardComponent implements OnInit {
         fragment: returnTo,
         queryParams: {
           reason: 'Sign in to create this space',
-          reasonDetail: 'Your space name will be waiting when you return.',
+          reasonDetail:
+            'Your space name will be waiting when you return in this tab. A sign-in link opened elsewhere starts without it.',
         },
       })
       .then((navigated) => {
