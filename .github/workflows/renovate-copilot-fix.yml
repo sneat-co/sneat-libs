@@ -45,5 +45,5 @@ jobs:
       - uses: sneat-co/cicd/actions/renovate-copilot-fix@main
         with:
           copilot-trigger-token: ${{ secrets.COPILOT_TRIGGER_TOKEN }}
-          check-hint: "pnpm nx affected --target=lint,test,build --base=origin/main"
+          check-hint: "pnpm nx affected --target=lint,test,build --base=origin/main ; then run pnpm nx release plan:check --base=origin/main. If it reports touched projects missing version plans, add a patch plan for them (a dependency bump in a published package is a shippable change): create the file .nx/version-plans/renovate-<short-name>.md with exactly the lines '---', '__default__: patch', '---', a blank line, then a one-line description of the dependency bump (flat path, unquoted bump, non-empty body) and re-run until it passes"
           pr: ${{ inputs.pr }}
