@@ -1,3 +1,75 @@
+## 0.27.53 (2026-11-20)
+
+### 🩹 Fixes
+
+- `@sneat/auth-ui`: the "Sign in with company SSO" button on the shared sign-in panel is now off by default. A website opts in with `showCompanySso: true` in its `AUTH_PANEL_UI_CONFIG`. This is a behaviour change for every app that serves the shared auth routes: an app that wants the button must set the flag when it bumps to this release. The `/sso` routes themselves are unchanged.
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
+## 0.27.52 (2026-11-19)
+
+### 🩹 Fixes
+
+- `@sneat/app-auth`: Firebase Analytics now lives in its own module, so an app that composes `provideSneatFirebaseAuth()`/`provideSneatFirestore()` without `provideSneatFirebaseAnalytics()` no longer ships `firebase/analytics` (and `@firebase/installations`) in its bundle. Exports are unchanged; apps using `provideSneatFirebase()`, `provideSneatFirebaseAnalytics()` or `provideSneatAuthenticatedProviders()` keep Firebase Analytics as before. ([c902e97](https://github.com/sneat-co/sneat-libs/commit/c902e97))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
+## 0.27.51 (2026-11-05)
+
+### 🩹 Fixes
+
+- Explain a sign-in that did not complete on the login page: a failed or silently empty redirect sign-in (and popup errors) now show a summary, the Firebase error code and host, and short hints, with Try again and Dismiss. An unreachable Telegram login server shows an inline message instead of failing silently. ([51841f5](https://github.com/sneat-co/sneat-libs/commit/51841f5))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
+## 0.27.50 (2026-11-03)
+
+This was a version bump only, there were no code changes.
+
+## 0.27.49 (2026-11-02)
+
+This was a version bump only, there were no code changes.
+
+## 0.27.48 (2026-11-01)
+
+This was a version bump only, there were no code changes.
+
+## 0.27.47 (2026-11-01)
+
+This was a version bump only, there were no code changes.
+
+## 0.27.46 (2026-10-28)
+
+This was a version bump only, there were no code changes.
+
+## 0.27.45 (2026-10-27)
+
+This was a version bump only, there were no code changes.
+
+## 0.27.44 (2026-10-27)
+
+### 🩹 Fixes
+
+- Keep authenticated Telegram linking usable after a same-principal token refresh while preserving readiness and identity-loss fences. ([a484c30](https://github.com/sneat-co/sneat-libs/commit/a484c30))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
+## 0.27.43 (2026-10-26)
+
+This was a version bump only, there were no code changes.
+
+## 0.27.42 (2026-10-26)
+
+This was a version bump only, there were no code changes.
+
 ## 0.27.41 (2026-10-22)
 
 This was a version bump only, there were no code changes.

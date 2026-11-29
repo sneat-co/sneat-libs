@@ -1,7 +1,11 @@
+import { addIcons } from 'ionicons';
+import { businessOutline } from 'ionicons/icons';
+import { AuthProviderButtonsComponent } from '@sneat/auth-ui/provider-buttons';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
   IPendingCredentialLink,
+  ISignInFailure,
   ISneatAuthState,
   ISneatUserState,
   SneatAuthStateService,
@@ -21,14 +25,24 @@ describe('AuthPanelComponent', () => {
   let pendingCredentialLink: IPendingCredentialLink | undefined;
   let pendingCredentialLinkChanges: Subject<IPendingCredentialLink | undefined>;
   const logError = vi.fn();
+  let signInFailureChanges: BehaviorSubject<ISignInFailure | undefined>;
+  const reportSignInFailure = vi.fn();
+  const dismissSignInFailure = vi.fn();
 
   beforeEach(async () => {
+    // The host app already registers the panel's company-SSO icon.
+    addIcons({ 'business-outline': businessOutline });
     sessionStorage.clear();
     retryUserRecordInitialization.mockClear();
     signInWith.mockReset();
     logError.mockReset();
     pendingCredentialLink = undefined;
     pendingCredentialLinkChanges = new Subject();
+    signInFailureChanges = new BehaviorSubject<ISignInFailure | undefined>(
+      undefined,
+    );
+    reportSignInFailure.mockReset();
+    dismissSignInFailure.mockReset();
     states = new BehaviorSubject<ISneatUserState>({ status: 'authenticating' });
     authStates = new BehaviorSubject<ISneatAuthState>({
       status: 'authenticating',
@@ -47,6 +61,11 @@ describe('AuthPanelComponent', () => {
             get pendingCredentialLinkChanges() {
               return pendingCredentialLinkChanges.asObservable();
             },
+            get signInFailureChanges() {
+              return signInFailureChanges.asObservable();
+            },
+            reportSignInFailure,
+            dismissSignInFailure,
           },
         },
         {
@@ -64,7 +83,10 @@ describe('AuthPanelComponent', () => {
       ],
     })
       .overrideComponent(AuthPanelComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+        set: {
+          imports: [AuthProviderButtonsComponent],
+          schemas: [CUSTOM_ELEMENTS_SCHEMA],
+        },
       })
       .compileComponents();
   });
@@ -115,6 +137,57 @@ describe('AuthPanelComponent', () => {
     for (const provider of ['Google', 'Microsoft', 'GitHub']) {
       expect(text).toContain(`Login with ${provider}`);
     }
+  });
+
+  it('delegates the extracted selection to existing authentication and busy state', async () => {
+    authStates.next({ status: 'notAuthenticated' });
+    signInWith.mockReturnValue(new Promise(() => undefined));
+    create();
+    fixture.detectChanges();
+    const google = fixture.nativeElement.querySelector(
+      '[data-provider="google.com"]',
+    ) as HTMLElement;
+    google.click();
+    await fixture.whenStable();
+    expect(signInWith).toHaveBeenCalledExactlyOnceWith('google.com');
+    for (const item of fixture.nativeElement.querySelectorAll('ion-item'))
+      expect(item.disabled).toBe(true);
+    expect(
+      fixture.nativeElement.querySelector('sneat-email-login-form'),
+    ).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('sneat-login-with-telegram'),
+    ).not.toBeNull();
+  });
+
+  it('hides the company SSO button by default', () => {
+    authStates.next({ status: 'notAuthenticated' });
+    create();
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('[routerLink="/sso"]'),
+    ).toBeNull();
+    expect(fixture.nativeElement.innerHTML).not.toContain(
+      'Sign in with company SSO',
+    );
+    expect(
+      fixture.nativeElement.querySelector('sneat-email-login-form'),
+    ).not.toBeNull();
+  });
+
+  it('shows the company SSO button when a website opts in', () => {
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: { showCompanySso: true },
+    });
+    authStates.next({ status: 'notAuthenticated' });
+    create();
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('[routerLink="/sso"]'),
+    ).not.toBeNull();
+    expect(fixture.nativeElement.innerHTML).toContain(
+      'Sign in with company SSO',
+    );
   });
 
   it('hides the quick login card for an empty allowlist', () => {
@@ -179,6 +252,9 @@ describe('AuthPanelComponent', () => {
   });
 
   it('reports a preloaded account after the continuation input is bound', () => {
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: { showCompanySso: true },
+    });
     states.next({
       status: 'authenticated',
       user: { uid: 'buyer', isAnonymous: false } as ISneatUserState['user'],
@@ -299,6 +375,9 @@ describe('AuthPanelComponent', () => {
   });
 
   it('keeps checkout unready and restores existing sign-in controls after token failure', () => {
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: { showCompanySso: true },
+    });
     const component = create('/subscribe?plan=pro&period=monthly');
     const ready: Array<{ uid?: string; ready: boolean }> = [];
     component.accountReadyChange.subscribe((value) => ready.push(value));
@@ -511,6 +590,79 @@ describe('AuthPanelComponent', () => {
     ).loginWith('github.com');
 
     expect(logError).toHaveBeenCalled();
+    // ...and explains them on the page, not only in the console.
+    expect(reportSignInFailure).toHaveBeenCalledWith(
+      expect.any(Error),
+      'github.com',
+    );
+  });
+
+  it('does not explain a sign-in the user cancelled', async () => {
+    signInWith.mockRejectedValue({ code: 'auth/popup-closed-by-user' });
+    const component = create();
+    fixture.detectChanges();
+
+    await (
+      component as unknown as { loginWith(provider: string): Promise<void> }
+    ).loginWith('google.com');
+
+    expect(reportSignInFailure).not.toHaveBeenCalled();
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('passes a sign-in failure to the notice and retries or dismisses it', () => {
+    authStates.next({ status: 'notAuthenticated' });
+    signInWith.mockReturnValue(new Promise(() => undefined));
+    create();
+    fixture.detectChanges();
+    const failure: ISignInFailure = {
+      summary: "Sign-in with Google didn't complete",
+      providerId: 'google.com',
+      code: 'redirect-result-empty',
+      host: 'example.app',
+      hints: ['Try again.'],
+    };
+    signInFailureChanges.next(failure);
+    fixture.detectChanges();
+    const notice = fixture.debugElement.query(
+      (de) => de.name === 'sneat-sign-in-failure-notice',
+    );
+    expect(notice.properties['failure']).toEqual(failure);
+    expect(notice.properties['canRetry']).toBe(true);
+
+    notice.triggerEventHandler('dismiss');
+    expect(dismissSignInFailure).toHaveBeenCalledOnce();
+
+    notice.triggerEventHandler('retry');
+    expect(signInWith).toHaveBeenCalledWith('google.com');
+    // Starting the retry clears the old notice.
+    expect(dismissSignInFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the failure notice when the panel is destroyed', () => {
+    create();
+    fixture.detectChanges();
+    expect(dismissSignInFailure).not.toHaveBeenCalled();
+    fixture.destroy();
+    expect(dismissSignInFailure).toHaveBeenCalledOnce();
+  });
+
+  it('offers no retry for a provider this panel does not show', () => {
+    authStates.next({ status: 'notAuthenticated' });
+    create();
+    fixture.detectChanges();
+    signInFailureChanges.next({
+      summary: "Sign-in didn't complete",
+      host: 'example.app',
+      hints: [],
+    });
+    fixture.detectChanges();
+    const notice = fixture.debugElement.query(
+      (de) => de.name === 'sneat-sign-in-failure-notice',
+    );
+    expect(notice.properties['canRetry']).toBe(false);
+    notice.triggerEventHandler('retry');
+    expect(signInWith).not.toHaveBeenCalled();
   });
 
   it('shows auth recovery controls when the wrapper hides normal credentials', () => {
@@ -527,7 +679,7 @@ describe('AuthPanelComponent', () => {
     expect(
       fixture.nativeElement.querySelector('sneat-email-login-form'),
     ).not.toBeNull();
-    expect(fixture.nativeElement.textContent).toContain(
+    expect(fixture.nativeElement.textContent).not.toContain(
       'Sign in with company SSO',
     );
   });
