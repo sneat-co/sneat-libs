@@ -2,7 +2,7 @@
   "name": "sneat-libs",
   "version": "0.0.0",
   "private": true,
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "build": "nx run-many -t build --all",
     "test": "nx run-many -t test --all",
