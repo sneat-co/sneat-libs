@@ -758,6 +758,45 @@ describe('SpacesCardComponent', () => {
     setItem.mockRestore();
   });
 
+  it('does not re-send an uncertain request when storage is blocked', () => {
+    fixture.componentRef.destroy();
+    const setItem = vi
+      .spyOn(sessionStorage, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('storage blocked');
+      });
+    createSpace.mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 0 })),
+    );
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'owner', isAnonymous: false },
+      record: { title: 'Owner', spaces: {} },
+    } as ISneatUserState);
+    const card = createCard('housemates') as unknown as Card & {
+      discardPendingCreation(): void;
+    };
+    card.spaceName.set('Uncertain home');
+    card.addSpace();
+    TestBed.tick();
+    expect(createSpace).toHaveBeenCalledTimes(1);
+    expect(card.pendingCreation()?.status).toBe('submitting');
+
+    card.addSpace();
+    TestBed.tick();
+    expect(createSpace).toHaveBeenCalledTimes(1);
+
+    // After an explicit "Start over", a same-title retry keeps the request ID.
+    const firstID = createSpace.mock.calls[0][0].requestID;
+    card.discardPendingCreation();
+    card.spaceName.set('Uncertain home');
+    card.addSpace();
+    TestBed.tick();
+    expect(createSpace).toHaveBeenCalledTimes(2);
+    expect(createSpace.mock.calls[1][0].requestID).toBe(firstID);
+    setItem.mockRestore();
+  });
+
   it('tells a guest when the draft cannot be saved, and does not leave', () => {
     fixture.componentRef.destroy();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');

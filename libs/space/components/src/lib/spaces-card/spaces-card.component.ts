@@ -547,14 +547,21 @@ export class SpacesCardComponent implements OnInit {
       return;
     }
     const returnTo = returnPath(this.router.url);
-    // Finishing a restored draft keeps its request ID, so the server can
-    // recognise a repeat of the same submission.
     const restored = this.pendingCreation();
+    if (restored?.status === 'submitting') {
+      // Also when storage is blocked: the in-memory state is authoritative.
+      this.presentToast(
+        'A space creation request may still be finishing. Check your spaces before retrying.',
+        'warning',
+      );
+      return;
+    }
+    // A retry of the same title keeps its request ID (also after "Start
+    // over"), so the server can recognise a repeat of the same submission.
+    const previous = restored ?? this.lastUncertainRequest;
     const requestID =
-      restored?.status === 'draft' &&
-      restored.request.title === title &&
-      restored.request.requestID
-        ? restored.request.requestID
+      previous?.request.title === title && previous.request.requestID
+        ? previous.request.requestID
         : newRequestID();
     const request: ICreateSpaceRequest = {
       type: this.spaceType ?? 'team',
@@ -575,14 +582,13 @@ export class SpacesCardComponent implements OnInit {
       return;
     }
     const ready = this.accountReady();
+    const user = this.userState()?.user;
     const pending: PendingSpaceCreation = {
       request,
       returnTo,
       status: 'draft',
       createdAt: Date.now(),
-      ...(ready && this.userState()?.user?.uid
-        ? { ownerUid: this.userState()?.user?.uid }
-        : {}),
+      ...(user?.uid && !user.isAnonymous ? { ownerUid: user.uid } : {}),
     };
     // Storage is needed only to carry a guest's draft through sign-in; a
     // signed-in, ready account creates from memory when storage is blocked.
@@ -605,7 +611,10 @@ export class SpacesCardComponent implements OnInit {
     if (!pending) {
       return;
     }
-    this.spaceName.set(pending.request.title ?? '');
+    // Restore the saved name, but never over what the user is typing.
+    if (!this.spaceName()) {
+      this.spaceName.set(pending.request.title ?? '');
+    }
     if (this.canAdd) {
       this.showAdd.set(true);
     }
@@ -718,7 +727,7 @@ export class SpacesCardComponent implements OnInit {
         };
         if (!writePendingSpaceCreation(persisted)) {
           this.presentToast(
-            'We could not save this space for retry. Keep this page open and try again.',
+            'We could not save this request. Check your spaces before creating it again.',
             'danger',
           );
         }
@@ -766,6 +775,9 @@ export class SpacesCardComponent implements OnInit {
     }, 200);
   }
 
+  /** The last uncertain request, kept so a same-title retry reuses its ID. */
+  private lastUncertainRequest?: PendingSpaceCreation;
+
   protected discardPendingCreation(): void {
     if (this.creationStarted) {
       return;
@@ -775,6 +787,9 @@ export class SpacesCardComponent implements OnInit {
       return;
     }
     if (pending) {
+      if (pending.status === 'submitting') {
+        this.lastUncertainRequest = pending;
+      }
       removePendingSpaceCreation(pending);
     }
     this.pendingCreation.set(undefined);
