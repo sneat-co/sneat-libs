@@ -20,6 +20,18 @@
         [allowLeave]="true"
       />
     </ion-list>
+  } @else if (signedOut()) {
+    <ion-list>
+      <ion-item>
+        <ion-label color="medium">
+          @if (canAdd) {
+            Enter a name below. You will sign in when you create the space.
+          } @else {
+            Sign in to see your spaces.
+          }
+        </ion-label>
+      </ion-item>
+    </ion-list>
   } @else {
     <ion-list>
       <ion-item>
@@ -62,6 +74,18 @@
   }
   @if (showAdd()) {
     <ion-card-content>
+      @if (pendingCreationNotice(); as notice) {
+        <p>{{ notice }}</p>
+        <ion-button
+          color="medium"
+          [disabled]="!canDiscardPendingCreation()"
+          fill="clear"
+          size="small"
+          (click)="discardPendingCreation()"
+        >
+          {{ discardPendingCreationLabel() }}
+        </ion-button>
+      }
       <p>{{ addSpaceHelp }}</p>
     </ion-card-content>
   }
