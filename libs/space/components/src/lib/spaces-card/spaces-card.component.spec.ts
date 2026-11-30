@@ -897,9 +897,11 @@ describe('SpacesCardComponent', () => {
       f.detectChanges();
       return f.nativeElement as HTMLElement;
     }
-    const buttons = (el: HTMLElement) =>
-      Array.from(el.querySelectorAll('ion-button')).map((b) =>
-        b.innerHTML.replace(/<[^>]*>/g, '').trim(),
+    // True when some button's markup contains the label (Ionic elements
+    // report an empty textContent under jsdom).
+    const hasButton = (el: HTMLElement, label: string) =>
+      Array.from(el.querySelectorAll('ion-button')).some((b) =>
+        b.innerHTML.includes(label),
       );
 
     it('opens the form for a guest and says sign-in comes at Create', () => {
@@ -925,7 +927,7 @@ describe('SpacesCardComponent', () => {
       expect(el.innerHTML).toContain(
         'Your space name is ready. Select Create to finish.',
       );
-      expect(buttons(el)).toContain('Discard');
+      expect(hasButton(el, 'Discard')).toBe(true);
     });
 
     it('offers Start over for an uncertain request', () => {
@@ -933,7 +935,7 @@ describe('SpacesCardComponent', () => {
       seedDraft({ status: 'submitting' });
       const el = render();
       expect(el.innerHTML).toContain('may still be finishing');
-      expect(buttons(el)).toContain('Start over');
+      expect(hasButton(el, 'Start over')).toBe(true);
     });
   });
 });
