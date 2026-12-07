@@ -9,7 +9,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { Auth, sendSignInLinkToEmail } from 'firebase/auth';
+import { Auth } from 'firebase/auth';
 import { SNEAT_FIREBASE_AUTH } from '@sneat/core';
 import { FormsModule } from '@angular/forms';
 import {
@@ -289,26 +289,27 @@ export class EmailLoginFormComponent implements OnInit {
   }
 
   public sendSignInLink(): void {
+    if (this.signingWith()) return;
+    // Computed before the form locks, so a failure here cannot leave it locked.
+    const returnUrl = this.signInLinkReturnUrl();
     this.setSigningWith('emailLink');
     this.email.set(this.email().trim());
     this.saveEmailForReuse();
-    const actionURL = new URL('sign-in-from-email-link', document.baseURI);
-    const returnTo = safeAuthReturnPath(this.returnTo());
-    if (returnTo) actionURL.searchParams.set('returnTo', returnTo);
-    sendSignInLinkToEmail(this.afAuth, this.email(), {
-      url: actionURL.toString(),
-      handleCodeInApp: true,
-    })
-      .then(() => {
-        this.showToast(this.L().signInLinkSent(this.email()));
-        this.setSigningWith(undefined);
+    this.sneatApiService
+      .postAsAnonymous<void>('auth/request-email-sign-in-link', {
+        email: this.email(),
+        returnUrl,
       })
-      .catch(
-        this.errorHandler(
+      .subscribe({
+        next: () => {
+          this.showToast(this.L().signInLinkSent(this.email()));
+          this.setSigningWith(undefined);
+        },
+        error: this.errorHandler(
           'Failed to send sign in link to email',
           'FailedToSendSignInLinkToEmail',
         ),
-      );
+      });
   }
 
   private showToast(message: string): void {
@@ -355,21 +356,30 @@ export class EmailLoginFormComponent implements OnInit {
       });
   }
 
-  private passwordResetReturnUrl(): string {
+  private safeReturnBase(): URL | string {
     const { origin, protocol } = window.location;
     // Without an explicit base, document.baseURI follows the current route.
     const appBase = document.querySelector('base[href]')
       ? new URL(document.baseURI)
       : undefined;
-    const returnBase =
-      appBase?.origin === origin &&
+    return appBase?.origin === origin &&
       appBase.protocol === protocol &&
       !appBase.username &&
       !appBase.password
-        ? appBase
-        : origin;
+      ? appBase
+      : origin;
+  }
+
+  private signInLinkReturnUrl(): string {
+    const actionURL = new URL('./sign-in-from-email-link', this.safeReturnBase());
+    const returnTo = safeAuthReturnPath(this.returnTo());
+    if (returnTo) actionURL.searchParams.set('returnTo', returnTo);
+    return actionURL.toString();
+  }
+
+  private passwordResetReturnUrl(): string {
     const returnPath = safeAuthReturnPath(this.returnTo()) ?? '/login';
-    return new URL(`./${returnPath.slice(1)}`, returnBase).toString();
+    return new URL(`./${returnPath.slice(1)}`, this.safeReturnBase()).toString();
   }
 
   private sendVerificationEmail(userCredential: UserCredential): void {
