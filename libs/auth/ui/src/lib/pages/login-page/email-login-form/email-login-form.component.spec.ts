@@ -17,6 +17,7 @@ const firebaseAuthMocks = vi.hoisted(() => ({
   createUserWithEmailAndPassword: vi.fn(),
   signInWithEmailAndPassword: vi.fn(),
   sendPasswordResetEmail: vi.fn(),
+  sendSignInLinkToEmail: vi.fn(),
   sendEmailVerification: vi.fn(),
 }));
 
@@ -313,6 +314,184 @@ describe('EmailLoginFormComponent', () => {
         { report: true },
       );
       expect(firebaseAuthMocks.sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('email sign-in link requests', () => {
+    let baseElement: HTMLBaseElement | undefined;
+
+    afterEach(() => {
+      baseElement?.remove();
+      baseElement = undefined;
+    });
+
+    function setAppBase(href: string): void {
+      baseElement = document.createElement('base');
+      baseElement.href = href;
+      document.head.prepend(baseElement);
+      // The shared Ionic test setup fixes baseURI instead of following the DOM.
+      vi.spyOn(document, 'baseURI', 'get').mockReturnValue(baseElement.href);
+    }
+
+    function setEmail(component: EmailLoginFormComponent, email: string): void {
+      (component as unknown as { email: { set(value: string): void } }).email.set(
+        email,
+      );
+    }
+
+    function signingWith(component: EmailLoginFormComponent): unknown {
+      return (
+        component as unknown as { signingWith: () => unknown }
+      ).signingWith();
+    }
+
+    it('sends an anonymous request with trimmed email and same-origin returnUrl', () => {
+      setAppBase('/');
+      const component = create();
+      setEmail(component, '  person@example.test  ');
+      postAsAnonymous.mockReturnValue(NEVER);
+
+      component.sendSignInLink();
+      component.sendSignInLink();
+
+      expect(postAsAnonymous).toHaveBeenCalledWith(
+        'auth/request-email-sign-in-link',
+        {
+          email: 'person@example.test',
+          returnUrl: new URL(
+            '/sign-in-from-email-link',
+            window.location.origin,
+          ).toString(),
+        },
+      );
+      expect(postAsAnonymous).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem('emailForSignIn')).toBe(
+        'person@example.test',
+      );
+      expect(signingWith(component)).toBe('emailLink');
+      expect(firebaseAuthMocks.sendSignInLinkToEmail).not.toHaveBeenCalled();
+    });
+
+    it('preserves a safe returnTo query param under the application base path', () => {
+      setAppBase('/app/');
+      const component = create();
+      fixture.componentRef.setInput('returnTo', '/dashboard?tab=activity');
+      setEmail(component, 'person@example.test');
+      postAsAnonymous.mockReturnValue(NEVER);
+
+      component.sendSignInLink();
+
+      const expectedUrl = new URL(
+        '/app/sign-in-from-email-link',
+        window.location.origin,
+      );
+      expectedUrl.searchParams.set('returnTo', '/dashboard?tab=activity');
+      expect(postAsAnonymous).toHaveBeenCalledExactlyOnceWith(
+        'auth/request-email-sign-in-link',
+        {
+          email: 'person@example.test',
+          returnUrl: expectedUrl.toString(),
+        },
+      );
+    });
+
+    it('omits returnTo when returnTo attempts an open redirect', () => {
+      const component = create();
+      fixture.componentRef.setInput('returnTo', '#//evil.example/collect');
+      setEmail(component, 'person@example.test');
+      postAsAnonymous.mockReturnValue(NEVER);
+
+      component.sendSignInLink();
+
+      expect(postAsAnonymous).toHaveBeenCalledExactlyOnceWith(
+        'auth/request-email-sign-in-link',
+        {
+          email: 'person@example.test',
+          returnUrl: new URL(
+            '/sign-in-from-email-link',
+            window.location.origin,
+          ).toString(),
+        },
+      );
+    });
+
+    it.each([
+      ['for cross-origin assets', () => 'https://assets.example.test/static/'],
+      ['a same-origin blob URL', () => `blob:${window.location.origin}/fixture`],
+      [
+        'configured with a username',
+        () => {
+          const base = new URL('/app/', window.location.origin);
+          base.username = 'fixture';
+          return base.href;
+        },
+      ],
+      [
+        'configured with a password',
+        () => {
+          const base = new URL('/app/', window.location.origin);
+          base.password = 'fixture';
+          return base.href;
+        },
+      ],
+    ])('uses the page origin when the base URL is %s', (_description, href) => {
+      setAppBase(href());
+      const component = create();
+      fixture.componentRef.setInput('returnTo', '/home');
+      setEmail(component, 'person@example.test');
+      postAsAnonymous.mockReturnValue(NEVER);
+
+      component.sendSignInLink();
+
+      const expectedUrl = new URL(
+        '/sign-in-from-email-link',
+        window.location.origin,
+      );
+      expectedUrl.searchParams.set('returnTo', '/home');
+      expect(postAsAnonymous).toHaveBeenCalledExactlyOnceWith(
+        'auth/request-email-sign-in-link',
+        {
+          email: 'person@example.test',
+          returnUrl: expectedUrl.toString(),
+        },
+      );
+    });
+
+    it('clears busy state and shows a success toast', () => {
+      const component = create();
+      setEmail(component, 'person@example.test');
+      const present = vi.fn().mockResolvedValue(undefined);
+      toastCreate.mockResolvedValue({ present });
+
+      component.sendSignInLink();
+
+      expect(signingWith(component)).toBeUndefined();
+      expect(toastCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('person@example.test'),
+        }),
+      );
+    });
+
+    it('clears busy state and reports request errors without Firebase fallback', () => {
+      const component = create();
+      setEmail(component, 'person@example.test');
+      const failure = new Error('request failed');
+      postAsAnonymous.mockReturnValue(throwError(() => failure));
+
+      component.sendSignInLink();
+
+      expect(signingWith(component)).toBeUndefined();
+      expect(logEvent).toHaveBeenCalledWith(
+        'FailedToSendSignInLinkToEmail',
+        undefined,
+      );
+      expect(logError).toHaveBeenCalledWith(
+        failure,
+        'Failed to send sign in link to email',
+        { report: true },
+      );
+      expect(firebaseAuthMocks.sendSignInLinkToEmail).not.toHaveBeenCalled();
     });
   });
 
