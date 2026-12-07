@@ -1,3 +1,15 @@
+## 0.27.54 (2026-12-07)
+
+### 🩹 Fixes
+
+- Add an i18n language service and language selector, and translate the auth UI into six languages. The `?lang` query sets the language, and the choice is remembered. ([f296bff](https://github.com/sneat-co/sneat-libs/commit/f296bff))
+- Spaces card: a guest can name a new Space before signing in. The name is kept for 10 minutes in this tab and restored after sign-in, and Create must be selected again. Drafts belong to the signed-in user who saved them and can be discarded. A request that may have been committed is remembered and clears itself once the Space appears. ([bfb4918](https://github.com/sneat-co/sneat-libs/commit/bfb4918))
+- Switch the UI language in place: `@sneat/core` adds `SneatLanguageService` (a `lang` signal resolved from `?lang`, `sneat.lang`, then the browser, with the locale and Ionic button texts) and `provideSneatLanguage()`; `@sneat/ui` adds the `sneat-language-selector` menu; `@sneat/auth-ui`'s sign-in screens and menu item read typed label sets in English, Spanish, German, French, Portuguese (BR) and Russian. Apps stay English until they call `provideSneatLanguage()`. ([ee6f764](https://github.com/sneat-co/sneat-libs/commit/ee6f764))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok @trakhimenok
+
 ## 0.27.53 (2026-11-20)
 
 ### 🩹 Fixes
