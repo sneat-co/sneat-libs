@@ -669,20 +669,23 @@ describe('SneatAuthStateService', () => {
       it('asks Microsoft to show its account chooser', async () => {
         const { FirebaseAuthentication } =
           await import('@capacitor-firebase/authentication');
-        vi.mocked(FirebaseAuthentication.signInWithMicrosoft).mockResolvedValue(
-          { credential: { idToken: 'id' } } as never,
+        const signInWithMicrosoft = vi.mocked(
+          FirebaseAuthentication.signInWithMicrosoft,
         );
+        signInWithMicrosoft.mockClear();
+        signInWithMicrosoft.mockResolvedValueOnce({
+          credential: { idToken: 'id' },
+        } as never);
         const { signInWithCredential } = await import('firebase/auth');
         vi.mocked(signInWithCredential).mockResolvedValueOnce({
           user: { uid: 'u', getIdToken: vi.fn().mockResolvedValue('t') },
         } as unknown as UserCredential);
         await service.signInWith('microsoft.com');
-        expect(FirebaseAuthentication.signInWithMicrosoft).toHaveBeenCalledWith(
-          {
-            skipNativeAuth: true,
-            customParameters: [{ key: 'prompt', value: 'select_account' }],
-          },
-        );
+        expect(signInWithMicrosoft).toHaveBeenCalledTimes(1);
+        expect(signInWithMicrosoft).toHaveBeenCalledWith({
+          skipNativeAuth: true,
+          customParameters: [{ key: 'prompt', value: 'select_account' }],
+        });
       });
     });
   });
@@ -1063,6 +1066,7 @@ describe('SneatAuthStateService', () => {
         await expect(service.signInWith('google.com')).resolves.toBeUndefined();
         expect(signInWithRedirect).toHaveBeenCalled();
         expect(vi.mocked(signInWithRedirect).mock.lastCall?.[1]).toMatchObject({
+          providerId: 'google.com',
           customParameters: { prompt: 'select_account' },
         });
       });
