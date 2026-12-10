@@ -361,7 +361,14 @@ export class SneatAuthStateService {
         signInResult = await FirebaseAuthentication.signInWithFacebook(o);
         break;
       case 'microsoft.com':
-        signInResult = await FirebaseAuthentication.signInWithMicrosoft(o);
+        // Microsoft runs in a browser tab that shares cookies with the
+        // device browser, so ask for the account chooser here too. Native
+        // Google sign-in uses the device account picker and ignores custom
+        // parameters.
+        signInResult = await FirebaseAuthentication.signInWithMicrosoft({
+          ...o,
+          customParameters: [{ key: 'prompt', value: 'select_account' }],
+        });
         break;
       default:
         return Promise.reject('unsupported auth provider: ' + authProviderID);
@@ -649,10 +656,27 @@ export type AuthProviderID =
 export type AuthProviderName =
   'Google' | 'Apple' | 'Microsoft' | 'Facebook' | 'GitHub';
 
+/**
+ * Asks the identity provider to show its account chooser instead of silently
+ * reusing the account the browser last signed in with. Sneat apps on different
+ * origins (e.g. sneat.app and sneat.work) share one auth domain and OAuth
+ * client, and a person may use a personal account in one and a work account in
+ * the other (backstage ADR 0039).
+ *
+ * `setCustomParameters` replaces, not merges: add any other parameter for these
+ * providers to this same call, or the prompt is lost.
+ */
+function withAccountChooser<
+  T extends GoogleAuthProvider | OAuthProvider | GithubAuthProvider,
+>(provider: T): T {
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
 function getAuthProvider(authProviderID: AuthProviderID): AuthProvider {
   switch (authProviderID) {
     case 'google.com':
-      return new GoogleAuthProvider();
+      return withAccountChooser(new GoogleAuthProvider());
     case 'apple.com':
       return new OAuthProvider('apple.com');
     //
@@ -662,7 +686,7 @@ function getAuthProvider(authProviderID: AuthProviderID): AuthProvider {
     // 	locale: 'en', // TODO: set locale
     // });
     case 'microsoft.com':
-      return new OAuthProvider('microsoft.com');
+      return withAccountChooser(new OAuthProvider('microsoft.com'));
     case 'facebook.com': {
       const facebookAuthProvider = new FacebookAuthProvider();
       facebookAuthProvider.addScope('email');
@@ -672,7 +696,7 @@ function getAuthProvider(authProviderID: AuthProviderID): AuthProvider {
       const githubAuthProvider = new GithubAuthProvider();
       githubAuthProvider.addScope('read:user');
       githubAuthProvider.addScope('user:email');
-      return githubAuthProvider;
+      return withAccountChooser(githubAuthProvider);
     }
     default:
       throw new Error('unsupported auth provider: ' + authProviderID);
