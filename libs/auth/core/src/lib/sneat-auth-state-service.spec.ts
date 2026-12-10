@@ -11,12 +11,13 @@ import {
   AuthStatuses,
   ISneatAuthState,
 } from './sneat-auth-state-service';
-import { describe, it, expect, beforeEach, vi, Mock } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, Mock } from 'vitest';
 import { firstValueFrom, Observer } from 'rxjs';
 import {
   User,
   UserCredential,
   linkWithCredential,
+  linkWithPopup,
   signInWithPopup,
   signInWithRedirect,
 } from 'firebase/auth';
@@ -49,21 +50,34 @@ vi.mock('@capacitor-firebase/authentication', () => ({
 
 // Mock firebase/auth with proper constructor mocks
 vi.mock('firebase/auth', () => {
-  class MockGoogleAuthProvider {
-    setCustomParameters = vi.fn();
-  }
-  class MockOAuthProvider {
+  // Like Firebase, setCustomParameters replaces (does not merge) the
+  // parameters and returns the provider.
+  class MockProvider {
     constructor(public providerId: string) {}
+    customParameters: Record<string, string> = {};
+    setCustomParameters(params: Record<string, string>) {
+      this.customParameters = params;
+      return this;
+    }
+    addScope = vi.fn();
+  }
+  class MockGoogleAuthProvider extends MockProvider {
+    constructor() {
+      super('google.com');
+    }
+  }
+  class MockOAuthProvider extends MockProvider {
     credential = vi.fn();
-    setCustomParameters = vi.fn();
   }
-  class MockGithubAuthProvider {
-    addScope = vi.fn();
-    setCustomParameters = vi.fn();
+  class MockGithubAuthProvider extends MockProvider {
+    constructor() {
+      super('github.com');
+    }
   }
-  class MockFacebookAuthProvider {
-    addScope = vi.fn();
-    setCustomParameters = vi.fn();
+  class MockFacebookAuthProvider extends MockProvider {
+    constructor() {
+      super('facebook.com');
+    }
   }
 
   return {
@@ -600,18 +614,24 @@ describe('SneatAuthStateService', () => {
     // Sneat apps on different origins share one auth domain and OAuth client,
     // so without a forced chooser the provider silently reuses the account the
     // browser last signed in with (backstage ADR 0039).
-    type MockProvider = { setCustomParameters: Mock };
-    const lastProvider = (fn: unknown): MockProvider =>
-      vi.mocked(fn as Mock).mock.lastCall?.[1] as MockProvider;
+    type SentProvider = {
+      providerId: string;
+      customParameters: Record<string, string>;
+    };
+    const sentProvider = (fn: unknown): SentProvider => {
+      expect(fn).toHaveBeenCalledTimes(1);
+      return vi.mocked(fn as Mock).mock.lastCall?.[1] as SentProvider;
+    };
 
     it.each(['google.com', 'microsoft.com', 'github.com'] as const)(
       'asks %s to show its account chooser on popup sign-in',
       async (providerID) => {
         vi.mocked(signInWithPopup).mockClear();
         await service.signInWith(providerID);
-        expect(
-          lastProvider(signInWithPopup).setCustomParameters,
-        ).toHaveBeenCalledWith({ prompt: 'select_account' });
+        expect(sentProvider(signInWithPopup)).toMatchObject({
+          providerId: providerID,
+          customParameters: { prompt: 'select_account' },
+        });
       },
     );
 
@@ -620,20 +640,50 @@ describe('SneatAuthStateService', () => {
       async (providerID) => {
         vi.mocked(signInWithPopup).mockClear();
         await service.signInWith(providerID);
-        expect(
-          lastProvider(signInWithPopup).setCustomParameters,
-        ).not.toHaveBeenCalled();
+        const provider = sentProvider(signInWithPopup);
+        expect(provider.providerId).toBe(providerID);
+        expect(provider.customParameters['prompt']).toBeUndefined();
       },
     );
 
     it('asks Google to show its account chooser when linking', async () => {
-      const { linkWithPopup } = await import('firebase/auth');
       vi.mocked(linkWithPopup).mockClear();
       authMock.currentUser = { uid: 'current-user' } as User;
       await service.linkWith('google.com');
-      expect(
-        lastProvider(linkWithPopup).setCustomParameters,
-      ).toHaveBeenCalledWith({ prompt: 'select_account' });
+      expect(sentProvider(linkWithPopup)).toMatchObject({
+        providerId: 'google.com',
+        customParameters: { prompt: 'select_account' },
+      });
+    });
+
+    describe('on a native platform', () => {
+      beforeEach(async () => {
+        const { Capacitor } = await import('@capacitor/core');
+        vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+      });
+      afterEach(async () => {
+        const { Capacitor } = await import('@capacitor/core');
+        vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+      });
+
+      it('asks Microsoft to show its account chooser', async () => {
+        const { FirebaseAuthentication } =
+          await import('@capacitor-firebase/authentication');
+        vi.mocked(FirebaseAuthentication.signInWithMicrosoft).mockResolvedValue(
+          { credential: { idToken: 'id' } } as never,
+        );
+        const { signInWithCredential } = await import('firebase/auth');
+        vi.mocked(signInWithCredential).mockResolvedValueOnce({
+          user: { uid: 'u', getIdToken: vi.fn().mockResolvedValue('t') },
+        } as unknown as UserCredential);
+        await service.signInWith('microsoft.com');
+        expect(FirebaseAuthentication.signInWithMicrosoft).toHaveBeenCalledWith(
+          {
+            skipNativeAuth: true,
+            customParameters: [{ key: 'prompt', value: 'select_account' }],
+          },
+        );
+      });
     });
   });
 
@@ -1012,11 +1062,8 @@ describe('SneatAuthStateService', () => {
         });
         await expect(service.signInWith('google.com')).resolves.toBeUndefined();
         expect(signInWithRedirect).toHaveBeenCalled();
-        const provider = vi.mocked(signInWithRedirect).mock.lastCall?.[1] as {
-          setCustomParameters: Mock;
-        };
-        expect(provider.setCustomParameters).toHaveBeenCalledWith({
-          prompt: 'select_account',
+        expect(vi.mocked(signInWithRedirect).mock.lastCall?.[1]).toMatchObject({
+          customParameters: { prompt: 'select_account' },
         });
       });
 
