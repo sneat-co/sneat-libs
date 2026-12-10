@@ -649,10 +649,22 @@ export type AuthProviderID =
 export type AuthProviderName =
   'Google' | 'Apple' | 'Microsoft' | 'Facebook' | 'GitHub';
 
+/**
+ * Asks the identity provider to show its account chooser instead of silently
+ * reusing the account the browser last signed in with. Sneat apps on different
+ * origins (e.g. sneat.app and sneat.work) share one auth domain and OAuth
+ * client, and a person may use a personal account in one and a work account in
+ * the other (backstage ADR 0039).
+ */
+const selectAccountParameters = { prompt: 'select_account' } as const;
+
 function getAuthProvider(authProviderID: AuthProviderID): AuthProvider {
   switch (authProviderID) {
-    case 'google.com':
-      return new GoogleAuthProvider();
+    case 'google.com': {
+      const googleAuthProvider = new GoogleAuthProvider();
+      googleAuthProvider.setCustomParameters(selectAccountParameters);
+      return googleAuthProvider;
+    }
     case 'apple.com':
       return new OAuthProvider('apple.com');
     //
@@ -661,8 +673,11 @@ function getAuthProvider(authProviderID: AuthProviderID): AuthProvider {
     // 	// 	// Localize the Apple authentication screen in current app locale.
     // 	locale: 'en', // TODO: set locale
     // });
-    case 'microsoft.com':
-      return new OAuthProvider('microsoft.com');
+    case 'microsoft.com': {
+      const microsoftAuthProvider = new OAuthProvider('microsoft.com');
+      microsoftAuthProvider.setCustomParameters(selectAccountParameters);
+      return microsoftAuthProvider;
+    }
     case 'facebook.com': {
       const facebookAuthProvider = new FacebookAuthProvider();
       facebookAuthProvider.addScope('email');
@@ -672,6 +687,7 @@ function getAuthProvider(authProviderID: AuthProviderID): AuthProvider {
       const githubAuthProvider = new GithubAuthProvider();
       githubAuthProvider.addScope('read:user');
       githubAuthProvider.addScope('user:email');
+      githubAuthProvider.setCustomParameters(selectAccountParameters);
       return githubAuthProvider;
     }
     default:

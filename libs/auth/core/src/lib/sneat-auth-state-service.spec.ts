@@ -49,15 +49,21 @@ vi.mock('@capacitor-firebase/authentication', () => ({
 
 // Mock firebase/auth with proper constructor mocks
 vi.mock('firebase/auth', () => {
-  class MockGoogleAuthProvider {}
+  class MockGoogleAuthProvider {
+    setCustomParameters = vi.fn();
+  }
   class MockOAuthProvider {
+    constructor(public providerId: string) {}
     credential = vi.fn();
+    setCustomParameters = vi.fn();
   }
   class MockGithubAuthProvider {
     addScope = vi.fn();
+    setCustomParameters = vi.fn();
   }
   class MockFacebookAuthProvider {
     addScope = vi.fn();
+    setCustomParameters = vi.fn();
   }
 
   return {
@@ -590,6 +596,47 @@ describe('SneatAuthStateService', () => {
     });
   });
 
+  describe('account chooser', () => {
+    // Sneat apps on different origins share one auth domain and OAuth client,
+    // so without a forced chooser the provider silently reuses the account the
+    // browser last signed in with (backstage ADR 0039).
+    type MockProvider = { setCustomParameters: Mock };
+    const lastProvider = (fn: unknown): MockProvider =>
+      vi.mocked(fn as Mock).mock.lastCall?.[1] as MockProvider;
+
+    it.each(['google.com', 'microsoft.com', 'github.com'] as const)(
+      'asks %s to show its account chooser on popup sign-in',
+      async (providerID) => {
+        vi.mocked(signInWithPopup).mockClear();
+        await service.signInWith(providerID);
+        expect(
+          lastProvider(signInWithPopup).setCustomParameters,
+        ).toHaveBeenCalledWith({ prompt: 'select_account' });
+      },
+    );
+
+    it.each(['apple.com', 'facebook.com'] as const)(
+      'sends no prompt to %s, which has no account chooser parameter',
+      async (providerID) => {
+        vi.mocked(signInWithPopup).mockClear();
+        await service.signInWith(providerID);
+        expect(
+          lastProvider(signInWithPopup).setCustomParameters,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it('asks Google to show its account chooser when linking', async () => {
+      const { linkWithPopup } = await import('firebase/auth');
+      vi.mocked(linkWithPopup).mockClear();
+      authMock.currentUser = { uid: 'current-user' } as User;
+      await service.linkWith('google.com');
+      expect(
+        lastProvider(linkWithPopup).setCustomParameters,
+      ).toHaveBeenCalledWith({ prompt: 'select_account' });
+    });
+  });
+
   describe('unlinkAuthProvider', () => {
     it('should reject if no current user', async () => {
       authMock.currentUser = null;
@@ -965,6 +1012,12 @@ describe('SneatAuthStateService', () => {
         });
         await expect(service.signInWith('google.com')).resolves.toBeUndefined();
         expect(signInWithRedirect).toHaveBeenCalled();
+        const provider = vi.mocked(signInWithRedirect).mock.lastCall?.[1] as {
+          setCustomParameters: Mock;
+        };
+        expect(provider.setCustomParameters).toHaveBeenCalledWith({
+          prompt: 'select_account',
+        });
       });
 
       it('drops the marker when the redirect cannot start', async () => {
