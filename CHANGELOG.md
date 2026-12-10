@@ -1,3 +1,13 @@
+## 0.27.55 (2026-12-10)
+
+### 🩹 Fixes
+
+- auth-core: web sign-in with Google, Microsoft and GitHub (and native Microsoft sign-in) always shows the provider's account chooser (`prompt: select_account`), so Sneat apps on different origins don't silently reuse the last account. ([ae97815](https://github.com/sneat-co/sneat-libs/commit/ae97815))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.54 (2026-12-07)
 
 ### 🩹 Fixes
