@@ -1620,6 +1620,88 @@ describe('SneatUserService', () => {
       }
     });
 
+    it('stops holding after the readiness timeout: the account initializes without sign-up data, and stays bounded', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        vi.mocked(runTransaction).mockImplementationOnce((async (_db, update) =>
+          update({ get: async () => persisted('new-uid') } as never)) as never);
+        service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+        expect(initRequests()).toEqual([]);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(initRequests()).toEqual([minimalRequestFor('pat@example.test')]);
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(states.at(-1)?.userRecordStatus).toBe('ready');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a held init from before Retry starts nothing: the new listener decides', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        watcher.error(new Error('listen failed'));
+        service.retryUserRecordInitialization();
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+
+        signUp.accountCreated('new-uid');
+        expect(initRequests()).toEqual([]);
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(persisted('new-uid'));
+
+        expect(initRequests()).toEqual([]);
+        expect(states.at(-1)?.userRecordStatus).toBe('ready');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps holding through a same-UID token refresh, then sends the full request once', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        authStateSubject.next({
+          status: 'authenticating',
+          loadingPhase: 'getting-token',
+          user: user('new-uid', 'pat@example.test'),
+        } as never);
+
+        signUp.accountCreated('new-uid');
+        expect(initRequests()).toEqual([]);
+
+        authStateSubject.next({
+          status: 'authenticated',
+          user: user('new-uid', 'pat@example.test'),
+        });
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops a request reported after its record is already ready', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(persisted('new-uid'));
+
+        signUp.accountCreated('new-uid');
+        watcher.next(missing('new-uid'));
+
+        expect(initRequests()).toEqual([minimalRequestFor('pat@example.test')]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('resends the full request on Retry after the bounded wait fails', async () => {
       vi.useFakeTimers();
       try {

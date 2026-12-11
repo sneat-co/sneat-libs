@@ -118,7 +118,7 @@ describe('email sign-up initializes the user record once', () => {
           useValue: { logError: vi.fn(), logErrorHandler: () => vi.fn() },
         },
         { provide: ToastController, useValue: { create: vi.fn() } },
-        { provide: SNEAT_FIREBASE_AUTH, useValue: {} },
+        { provide: SNEAT_FIREBASE_AUTH, useValue: { currentUser: { uid } } },
         { provide: RandomIdService, useValue: { newRandomId: () => 'pw' } },
         {
           provide: SneatApiService,

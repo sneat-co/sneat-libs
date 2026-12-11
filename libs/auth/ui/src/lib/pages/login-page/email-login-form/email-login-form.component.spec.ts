@@ -36,6 +36,7 @@ describe('EmailLoginFormComponent', () => {
   const expectEmailSignUp = vi.fn();
   const post = vi.fn();
   const setApiAuthToken = vi.fn();
+  const firebaseAuth: { currentUser?: { uid: string } } = {};
   const postAsAnonymous = vi.fn();
 
   beforeEach(async () => {
@@ -46,6 +47,7 @@ describe('EmailLoginFormComponent', () => {
       new Response('', { status: 404 }),
     );
     firebaseAuthMocks.sendEmailVerification.mockResolvedValue(undefined);
+    firebaseAuth.currentUser = { uid: 'new-uid' };
     expectEmailSignUp.mockReturnValue({
       accountCreated,
       withdraw: withdrawSignUp,
@@ -67,7 +69,7 @@ describe('EmailLoginFormComponent', () => {
           useValue: { logError, logErrorHandler: () => vi.fn() },
         },
         { provide: ToastController, useValue: { create: toastCreate } },
-        { provide: SNEAT_FIREBASE_AUTH, useValue: {} },
+        { provide: SNEAT_FIREBASE_AUTH, useValue: firebaseAuth },
         {
           provide: RandomIdService,
           useValue: { newRandomId: () => 'test-id' },
@@ -817,6 +819,32 @@ describe('EmailLoginFormComponent', () => {
           'FirebaseGetIdTokenFailed',
           undefined,
         );
+      });
+
+      it("does not give another account the new account's token or sign-in", async () => {
+        const credential = {
+          user: {
+            uid: 'new-uid',
+            getIdToken: vi.fn().mockResolvedValue('id-token'),
+          },
+        };
+        firebaseAuthMocks.createUserWithEmailAndPassword.mockResolvedValue(
+          credential,
+        );
+        firebaseAuth.currentUser = { uid: 'other-uid' };
+        const component = openSignUp();
+        const loggedIn = vi.fn();
+        component.loggedIn.subscribe(loggedIn);
+
+        actionButton('Sign up').click();
+        await settle();
+
+        expect(setApiAuthToken).not.toHaveBeenCalled();
+        expect(loggedIn).not.toHaveBeenCalled();
+        expect(accountCreated).toHaveBeenCalledExactlyOnceWith('new-uid');
+        expect(
+          (component as unknown as { signingWith: () => unknown }).signingWith(),
+        ).toBeUndefined();
       });
 
       it('still reports other sign-up failures as errors', async () => {

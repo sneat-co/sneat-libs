@@ -229,10 +229,9 @@ export class EmailLoginFormComponent implements OnInit {
     }
     const { user } = userCredential;
     this.sendVerificationEmail(userCredential);
+    let token: string;
     try {
-      // On the public login route no API auth adapter may be running yet:
-      // set the new account's token before the service initializes it.
-      this.sneatApiService.setApiAuthToken(await user.getIdToken());
+      token = await user.getIdToken();
     } catch (e) {
       signUp.accountCreated(user.uid);
       this.handleError(
@@ -242,6 +241,16 @@ export class EmailLoginFormComponent implements OnInit {
       );
       return;
     }
+    if (this.afAuth.currentUser?.uid !== user.uid) {
+      // Another account signed in meanwhile: its API requests must not carry
+      // this account's token, and it is not this form's sign-in.
+      signUp.accountCreated(user.uid);
+      this.setSigningWith(undefined);
+      return;
+    }
+    // On the public login route no API auth adapter may be running yet: set
+    // the new account's token before the service initializes its record.
+    this.sneatApiService.setApiAuthToken(token);
     signUp.accountCreated(user.uid);
     this.onLoggedIn(userCredential);
   }

@@ -80,6 +80,8 @@ export interface IEmailSignUpAttempt {
 interface IEmailSignUp {
   readonly request: IEmailSignUpInitRequest;
   uid?: string;
+  /** It held an init past userRecordReadinessTimeoutMs: it no longer holds. */
+  holdExpired?: boolean;
 }
 
 const sameEmail = (a?: string | null, b?: string | null): boolean =>
@@ -130,11 +132,14 @@ export class SneatUserService {
    */
   private readonly emailSignUps = new Set<IEmailSignUp>();
   /**
-   * An init held for an email sign-up in progress. Resuming it re-checks the
-   * identity, and a held init from before Retry only starts the init Retry's
-   * listener would start anyway (the same request, single-flight).
+   * The current listener's init, held for an email sign-up that has not yet
+   * reported its account; retired with the listener. Its timer bounds the
+   * hold by userRecordReadinessTimeoutMs.
    */
-  private deferredInit?: ISneatAuthUser;
+  private deferredInit?: {
+    authUser: ISneatAuthUser;
+    timer: ReturnType<typeof setTimeout>;
+  };
   private readonly firestore: AngularFirestore;
 
   private readonly userChanged$ = new ReplaySubject<string | undefined>(1);
@@ -157,6 +162,7 @@ export class SneatUserService {
     this.clearReadinessTimer();
     this.directlyReadRecord = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
+    this.clearDeferredInit();
     this.activeInit?.subscription?.unsubscribe();
     this.activeInit = undefined;
     clearTimeout(this.watchTimer);
@@ -222,6 +228,13 @@ export class SneatUserService {
       accountCreated: (uid: string) => {
         if (!uid || signUp.uid || !this.emailSignUps.has(signUp)) return;
         signUp.uid = uid;
+        if (
+          uid === this.uid &&
+          this.userState$.value.userRecordStatus === 'ready'
+        ) {
+          // Initialized already: a later missing record is not this sign-up's.
+          this.emailSignUps.delete(signUp);
+        }
         this.resumeDeferredInit();
       },
       withdraw: () => {
@@ -256,19 +269,46 @@ export class SneatUserService {
     let request: IInitUserRecordRequest | undefined;
     for (const signUp of this.emailSignUps) {
       if (signUp.uid === authUser.uid) request = signUp.request;
-      else if (!signUp.uid && sameEmail(signUp.request.email, authUser.email))
+      else if (
+        !signUp.uid &&
+        !signUp.holdExpired &&
+        sameEmail(signUp.request.email, authUser.email)
+      )
         pending = true;
     }
     if (request) return request;
     return pending ? undefined : initUserRecordRequestFromAuthUser(authUser);
   }
 
-  private resumeDeferredInit(): void {
-    const authUser = this.deferredInit;
+  private holdInit(authUser: ISneatAuthUser): void {
+    if (this.deferredInit) return; // already held, and already bounded
+    const timer = setTimeout(() => {
+      // The sign-up never reported its account (e.g. its token read hangs):
+      // stop holding, so the account initializes without its sign-up data
+      // rather than wait for ever. A later report still binds the request.
+      for (const signUp of this.emailSignUps) {
+        if (!signUp.uid && sameEmail(signUp.request.email, authUser.email))
+          signUp.holdExpired = true;
+      }
+      this.resumeDeferredInit();
+    }, userRecordReadinessTimeoutMs);
+    this.deferredInit = { authUser, timer };
+  }
+
+  private clearDeferredInit(): void {
+    clearTimeout(this.deferredInit?.timer);
     this.deferredInit = undefined;
+  }
+
+  private resumeDeferredInit(): void {
+    const deferred = this.deferredInit;
+    // During a same-UID token refresh the listener holds init as well; the
+    // refreshed auth state resumes it.
+    if (!deferred || this.pendingAuthState) return;
+    this.clearDeferredInit();
     // 'ready': nothing to initialize. 'failed': Retry initializes again.
-    if (authUser && this.userState$.value.userRecordStatus === 'loading')
-      this.initUserRecordFromAuthUser(authUser);
+    if (this.userState$.value.userRecordStatus === 'loading')
+      this.initUserRecordFromAuthUser(deferred.authUser);
   }
 
   /**
@@ -320,6 +360,7 @@ export class SneatUserService {
       if (deferredSnapshot) {
         this.userDocChanged(deferredSnapshot, authState, this.watchGeneration);
       }
+      this.resumeDeferredInit();
       return;
     }
     this.pendingAuthState = undefined;
@@ -578,10 +619,10 @@ export class SneatUserService {
     }
     const request = this.initUserRecordRequestFor(authUser);
     if (!request) {
-      this.deferredInit = authUser;
+      this.holdInit(authUser);
       return;
     }
-    this.deferredInit = undefined;
+    this.clearDeferredInit();
     const operation: NonNullable<SneatUserService['activeInit']> = {
       uid,
       accountGeneration,
@@ -677,6 +718,7 @@ export class SneatUserService {
       (snapshot) => {
         if (!isStillWaiting()) return;
         if (snapshot.exists()) {
+          this.onUserRecordReady(uid);
           this.directlyReadRecord = { uid, accountGeneration };
           this.initAcknowledged = undefined;
           this.deferredMissingUserDocSnapshot = undefined;
