@@ -80,6 +80,8 @@ export interface IEmailSignUpAttempt {
 interface IEmailSignUp {
   readonly request: IEmailSignUpInitRequest;
   uid?: string;
+  /** This service has sent the request for its account. */
+  sent?: boolean;
 }
 
 const sameEmail = (a?: string | null, b?: string | null): boolean =>
@@ -230,8 +232,9 @@ export class SneatUserService {
           uid === this.uid &&
           this.userState$.value.userRecordStatus === 'ready'
         ) {
-          // Initialized already: a later missing record is not this sign-up's.
-          this.emailSignUps.delete(signUp);
+          // Initialized already (e.g. by another tab): still apply this
+          // sign-up's names and Space, once.
+          this.onUserRecordReady(uid);
         }
         this.resumeDeferredInit();
       },
@@ -249,9 +252,23 @@ export class SneatUserService {
     }
   }
 
+  /**
+   * Forgets the sign-ups of `uid` once its record exists. One whose request
+   * was never sent (the record was initialized elsewhere, e.g. in another
+   * tab) still sends it, once: init_user_record also updates an existing
+   * record with the names and Space.
+   */
   private onUserRecordReady(uid: string): void {
     for (const signUp of this.emailSignUps) {
-      if (signUp.uid === uid) this.emailSignUps.delete(signUp);
+      if (signUp.uid !== uid) continue;
+      this.emailSignUps.delete(signUp);
+      if (!signUp.sent) {
+        signUp.sent = true;
+        this.userRecordService.initUserRecord(signUp.request).subscribe({
+          error: (error) =>
+            this.errorLogger.logError(error, 'Failed to initialize user record'),
+        });
+      }
     }
   }
 
@@ -262,19 +279,21 @@ export class SneatUserService {
    */
   private initUserRecordRequestFor(
     authUser: ISneatAuthUser,
-  ): IInitUserRecordRequest | undefined {
+  ): { request: IInitUserRecordRequest; signUp?: IEmailSignUp } | undefined {
     let pending = false;
-    let request: IInitUserRecordRequest | undefined;
+    let ownSignUp: IEmailSignUp | undefined;
     for (const signUp of this.emailSignUps) {
-      if (signUp.uid === authUser.uid) request = signUp.request;
+      if (signUp.uid === authUser.uid) ownSignUp = signUp;
       else if (
         !signUp.uid &&
         sameEmail(signUp.request.email, authUser.email)
       )
         pending = true;
     }
-    if (request) return request;
-    return pending ? undefined : initUserRecordRequestFromAuthUser(authUser);
+    if (ownSignUp) return { request: ownSignUp.request, signUp: ownSignUp };
+    return pending
+      ? undefined
+      : { request: initUserRecordRequestFromAuthUser(authUser) };
   }
 
   private holdInit(authUser: ISneatAuthUser): void {
@@ -307,12 +326,9 @@ export class SneatUserService {
     const deferred = this.deferredInit;
     // During a same-UID token refresh the listener holds init as well; the
     // refreshed auth state resumes it.
+    // A hold only exists while its record is loading: the record arriving,
+    // the deadline and the listener's end all clear it.
     if (!deferred || this.pendingAuthState) return;
-    // 'ready': nothing to initialize. 'failed': Retry initializes again.
-    if (this.userState$.value.userRecordStatus !== 'loading') {
-      this.clearDeferredInit();
-      return;
-    }
     // Still held (e.g. another attempt withdrew): keep the hold's deadline.
     if (!this.initUserRecordRequestFor(deferred.authUser)) return;
     this.clearDeferredInit();
@@ -559,6 +575,7 @@ export class SneatUserService {
     const recordExists = userDocSnapshot.exists();
     if (recordExists) {
       this.clearReadinessTimer();
+      this.clearDeferredInit();
       this.directlyReadRecord = undefined;
       if (authUser) this.onUserRecordReady(authUser.uid);
     } else if (
@@ -625,12 +642,14 @@ export class SneatUserService {
     ) {
       return;
     }
-    const request = this.initUserRecordRequestFor(authUser);
-    if (!request) {
+    const planned = this.initUserRecordRequestFor(authUser);
+    if (!planned) {
       this.holdInit(authUser);
       return;
     }
     this.clearDeferredInit();
+    const { request, signUp } = planned;
+    if (signUp) signUp.sent = true;
     const operation: NonNullable<SneatUserService['activeInit']> = {
       uid,
       accountGeneration,

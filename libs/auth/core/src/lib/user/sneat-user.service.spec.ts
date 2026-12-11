@@ -1393,6 +1393,10 @@ describe('SneatUserService', () => {
 
     let watchers: Watcher[];
     let states: import('./sneat-user.service').ISneatUserState[];
+    const errorLogger = () =>
+      TestBed.inject(ErrorLogger) as unknown as {
+        logError: ReturnType<typeof vi.fn>;
+      };
 
     beforeEach(async () => {
       const { doc, onSnapshot, runTransaction } = await import(
@@ -1589,22 +1593,6 @@ describe('SneatUserService', () => {
       }
     });
 
-    it('sends nothing for a held init once the record is ready', async () => {
-      vi.useFakeTimers();
-      try {
-        const signUp = service.expectEmailSignUp(signUpRequest);
-        const watcher = await signIn('new-uid', 'pat@example.test');
-        watcher.next(missing('new-uid'));
-        watcher.next(persisted('new-uid'));
-
-        signUp.accountCreated('new-uid');
-
-        expect(initRequests()).toEqual([]);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
     it('sends nothing for a held init of an account that was replaced', async () => {
       vi.useFakeTimers();
       try {
@@ -1745,7 +1733,7 @@ describe('SneatUserService', () => {
       }
     });
 
-    it('a held init from before Retry starts nothing: the new listener decides', async () => {
+    it('a held init from before Retry sends nothing: the new listener decides', async () => {
       vi.useFakeTimers();
       try {
         const signUp = service.expectEmailSignUp(signUpRequest);
@@ -1760,7 +1748,8 @@ describe('SneatUserService', () => {
         await vi.advanceTimersByTimeAsync(100);
         watchers[1].next(persisted('new-uid'));
 
-        expect(initRequests()).toEqual([]);
+        // The record exists without this sign-up's data: sent once, now.
+        expect(initRequests()).toEqual([signUpRequest]);
         expect(states.at(-1)?.userRecordStatus).toBe('ready');
       } finally {
         vi.useRealTimers();
@@ -1791,17 +1780,58 @@ describe('SneatUserService', () => {
       }
     });
 
-    it('drops a request reported after its record is already ready', async () => {
+    it('sends a request reported after another tab initialized the record, once', async () => {
       vi.useFakeTimers();
       try {
         const signUp = service.expectEmailSignUp(signUpRequest);
         const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
         watcher.next(persisted('new-uid'));
+        expect(initRequests()).toEqual([]);
 
         signUp.accountCreated('new-uid');
-        watcher.next(missing('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+        expect(states.at(-1)?.userRecordStatus).toBe('ready');
 
-        expect(initRequests()).toEqual([minimalRequestFor('pat@example.test')]);
+        // Forgotten once sent: a later missing record gets the minimal request.
+        watcher.next(missing('new-uid'));
+        expect(initRequests()).toEqual([
+          signUpRequest,
+          minimalRequestFor('pat@example.test'),
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends a reported request once when the record already exists at sign-in', async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+
+        watcher.next(persisted('new-uid'));
+        watcher.next(persisted('new-uid'));
+
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a hold ends when the listener delivers the record: no failure at the deadline', async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest);
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        watcher.next(persisted('new-uid'));
+
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+
+        expect(states.at(-1)?.userRecordStatus).toBe('ready');
+        expect(errorLogger().logError).not.toHaveBeenCalled();
+        expect(initRequests()).toEqual([]);
       } finally {
         vi.useRealTimers();
       }
