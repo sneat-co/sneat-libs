@@ -704,7 +704,11 @@ describe('EmailLoginFormComponent', () => {
         expect(post).not.toHaveBeenCalled();
         expect(withdrawSignUp).not.toHaveBeenCalled();
         // The account is reported once the API can authenticate as it.
-        expect(setApiAuthToken).toHaveBeenCalledWith('id-token');
+        // Tagged with its account, so the user service can drop it later.
+        expect(setApiAuthToken).toHaveBeenCalledExactlyOnceWith(
+          'id-token',
+          'new-uid',
+        );
         expect(accountCreated).toHaveBeenCalledExactlyOnceWith('new-uid');
         expect(setApiAuthToken.mock.invocationCallOrder[0]).toBeLessThan(
           accountCreated.mock.invocationCallOrder[0],

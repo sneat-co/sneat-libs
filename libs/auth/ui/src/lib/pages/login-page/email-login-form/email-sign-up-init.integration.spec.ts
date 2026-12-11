@@ -185,7 +185,7 @@ describe('email sign-up initializes the user record once', () => {
    * new account's token (on the login route only the form provides it). */
   function expectOneFullInitAfterToken(): void {
     expect(initPosts()).toEqual([['users/init_user_record', expectedRequest]]);
-    expect(setApiAuthToken).toHaveBeenCalledWith('id-token');
+    expect(setApiAuthToken).toHaveBeenCalledWith('id-token', uid);
     expect(setApiAuthToken.mock.invocationCallOrder[0]).toBeLessThan(
       post.mock.invocationCallOrder[0],
     );

@@ -252,7 +252,8 @@ export class EmailLoginFormComponent implements OnInit {
     }
     // On the public login route no API auth adapter may be running yet: set
     // the new account's token before the service initializes its record.
-    this.sneatApiService.setApiAuthToken(token);
+    // Tagged with its uid, so the service drops it once that account is gone.
+    this.sneatApiService.setApiAuthToken(token, user.uid);
     signUp.accountCreated(user.uid);
     this.onLoggedIn(userCredential);
   }

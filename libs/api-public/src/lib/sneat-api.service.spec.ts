@@ -121,6 +121,88 @@ describe('SneatApiService public transport', () => {
     );
   });
 
+  describe('an explicit token set for an account', () => {
+    const expectToken = async (token: string) => {
+      const response = firstValueFrom(api.get('private'));
+      const request = http.expectOne(`${DefaultSneatAppApiBaseUrl}private`);
+      expect(request.request.headers.get('Authorization')).toBe(
+        `Bearer ${token}`,
+      );
+      request.flush({});
+      await response;
+    };
+    const expectNoToken = () =>
+      expect(firstValueFrom(api.get('private'))).rejects.toBe(
+        SneatApiNotAuthenticatedError,
+      );
+
+    it('is dropped for another account', async () => {
+      api.setApiAuthToken('token-a', 'account-a');
+      api.clearApiAuthTokenUnlessFor('account-b');
+      await expectNoToken();
+    });
+
+    it('is dropped when no account is signed in', async () => {
+      api.setApiAuthToken('token-a', 'account-a');
+      api.clearApiAuthTokenUnlessFor(undefined);
+      await expectNoToken();
+    });
+
+    it('is kept for its own account', async () => {
+      api.setApiAuthToken('token-a', 'account-a');
+      api.clearApiAuthTokenUnlessFor('account-a');
+      await expectToken('token-a');
+    });
+
+    it('is never dropped when set without an account', async () => {
+      api.setApiAuthToken('token-a');
+      api.clearApiAuthTokenUnlessFor(undefined);
+      await expectToken('token-a');
+    });
+
+    it("leaves an adapter's later state alone", async () => {
+      api.setApiAuthToken('token-a', 'account-a');
+      bridge.beginAuthentication().resolve('adapter-token');
+      api.clearApiAuthTokenUnlessFor('account-b');
+      await expectToken('adapter-token');
+    });
+
+    it("leaves an adapter's token resolver alone", async () => {
+      api.setApiAuthToken('token-a', 'account-a');
+      bridge
+        .beginAuthentication()
+        .resolveWithTokenResolver(async () => 'resolved-token');
+      api.clearApiAuthTokenUnlessFor(undefined);
+      const response = firstValueFrom(api.get('private'));
+      await Promise.resolve();
+      await Promise.resolve();
+      const request = http.expectOne(`${DefaultSneatAppApiBaseUrl}private`);
+      expect(request.request.headers.get('Authorization')).toBe(
+        'Bearer resolved-token',
+      );
+      request.flush({});
+      await response;
+    });
+
+    it("follows the next account's explicit token", async () => {
+      api.setApiAuthToken('token-a', 'account-a');
+      api.setApiAuthToken('token-b', 'account-b');
+      api.clearApiAuthTokenUnlessFor('account-b');
+      await expectToken('token-b');
+      api.clearApiAuthTokenUnlessFor('account-a');
+      await expectNoToken();
+    });
+
+    it('is not dropped twice: a cleared token stays unauthenticated', async () => {
+      api.setApiAuthToken('token-a', 'account-a');
+      api.clearApiAuthTokenUnlessFor(undefined);
+      const auth = bridge.beginAuthentication();
+      auth.resolve('adapter-token');
+      api.clearApiAuthTokenUnlessFor(undefined);
+      await expectToken('adapter-token');
+    });
+  });
+
   it('lets a newer auth readiness session supersede a stale resolution', async () => {
     const stale = bridge.beginAuthentication();
     const current = bridge.beginAuthentication();

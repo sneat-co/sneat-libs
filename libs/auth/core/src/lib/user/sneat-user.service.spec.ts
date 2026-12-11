@@ -36,7 +36,10 @@ vi.mock('firebase/firestore', async () => {
 describe('SneatUserService', () => {
   let service: SneatUserService;
   let authStateSubject: Subject<ISneatAuthState>;
-  let sneatApiServiceMock: { post: ReturnType<typeof vi.fn> };
+  let sneatApiServiceMock: {
+    post: ReturnType<typeof vi.fn>;
+    clearApiAuthTokenUnlessFor: ReturnType<typeof vi.fn>;
+  };
   let userRecordServiceMock: { initUserRecord: ReturnType<typeof vi.fn> };
   let firestoreMock: Record<string, unknown>;
   let operationBlockerMock: { isBlocked: ReturnType<typeof vi.fn> };
@@ -47,6 +50,7 @@ describe('SneatUserService', () => {
 
     sneatApiServiceMock = {
       post: vi.fn().mockReturnValue(of(void 0)),
+      clearApiAuthTokenUnlessFor: vi.fn(),
     };
 
     userRecordServiceMock = {
@@ -651,13 +655,196 @@ describe('SneatUserService', () => {
         vi.useFakeTimers();
         try {
           const { runTransaction } = await import('firebase/firestore');
-          const { replies } = await failListenerWithInitInFlight();
+          const { replies, states } = await failListenerWithInitInFlight();
           replies[0].next({ id: 'buyer', title: 'Buyer' });
-          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+          // Just short of the new init's own dispatch bound.
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
           expect(runTransaction).not.toHaveBeenCalled();
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
           replies[1].next({ id: 'buyer', title: 'Buyer' });
           await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
           expect(runTransaction).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    describe('an init_user_record that never answers', () => {
+      /** Signs in; the listener reports the record missing and the service
+       * sends init_user_record, whose reply the test controls. */
+      async function signInWithInitInFlight() {
+        const { doc, onSnapshot } = await import('firebase/firestore');
+        vi.mocked(doc).mockReturnValue({ id: 'buyer', firestore: {} } as never);
+        const watchers: Watcher[] = [];
+        vi.mocked(onSnapshot).mockImplementation(((_reference, observer) => {
+          watchers.push(observer as Watcher);
+          return vi.fn();
+        }) as never);
+        const replies: Subject<{ id: string; title: string }>[] = [];
+        userRecordServiceMock.initUserRecord.mockImplementation(() => {
+          const reply = new Subject<{ id: string; title: string }>();
+          replies.push(reply);
+          return reply;
+        });
+        const states: import('./sneat-user.service').ISneatUserState[] = [];
+        service.userState.subscribe((state) => states.push(state));
+        authStateSubject.next({
+          status: 'authenticated',
+          user: { uid: 'buyer', isAnonymous: false } as never,
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[0].next(missing);
+        expect(replies).toHaveLength(1);
+        return { watchers, replies, states };
+      }
+
+      const timedOut = () =>
+        errorLogger().logError.mock.calls.filter(
+          ([error]) =>
+            (error as Error)?.message === 'init_user_record did not answer in time',
+        );
+
+      it('fails after the readiness timeout, cancels the request and logs it', async () => {
+        vi.useFakeTimers();
+        try {
+          const { replies, states } = await signInWithInitInFlight();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+          expect(replies[0].observed).toBe(true);
+
+          await vi.advanceTimersByTimeAsync(1);
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+          expect(replies[0].observed).toBe(false);
+          expect(timedOut()).toEqual([
+            [expect.any(Error), 'Failed to initialize user record'],
+          ]);
+          expect(vi.getTimerCount()).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('lets Retry send a new init, bounded again', async () => {
+        vi.useFakeTimers();
+        try {
+          const { watchers, replies, states } = await signInWithInitInFlight();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+
+          service.retryUserRecordInitialization();
+          await vi.advanceTimersByTimeAsync(100);
+          watchers[1].next(missing);
+          expect(replies).toHaveLength(2);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+          expect(timedOut()).toHaveLength(2);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('an acknowledgement just before the deadline hands over to the readiness wait', async () => {
+        vi.useFakeTimers();
+        try {
+          const { runTransaction } = await import('firebase/firestore');
+          const { replies, states } = await signInWithInitInFlight();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+          replies[0].next({ id: 'buyer', title: 'Buyer' });
+          // One timer: the readiness wait replaced the dispatch bound.
+          expect(vi.getTimerCount()).toBe(1);
+
+          await vi.advanceTimersByTimeAsync(1);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+          expect(timedOut()).toEqual([]);
+
+          // The readiness wait counts from the acknowledgement.
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 2);
+          expect(runTransaction).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(1);
+          expect(runTransaction).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('an error before the deadline fails once and leaves no timer', async () => {
+        vi.useFakeTimers();
+        try {
+          const { replies, states } = await signInWithInitInFlight();
+          replies[0].error(new Error('server error'));
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+          expect(vi.getTimerCount()).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('sign-out cancels the bound', async () => {
+        vi.useFakeTimers();
+        try {
+          const { replies } = await signInWithInitInFlight();
+          authStateSubject.next({ status: 'notAuthenticated' });
+          expect(replies[0].observed).toBe(false);
+          expect(vi.getTimerCount()).toBe(0);
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(timedOut()).toEqual([]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("another account's sign-in cancels the bound, and its own init is bounded afresh", async () => {
+        vi.useFakeTimers();
+        try {
+          const { watchers, replies, states } = await signInWithInitInFlight();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+          const { doc } = await import('firebase/firestore');
+          vi.mocked(doc).mockReturnValue({ id: 'seller', firestore: {} } as never);
+          authStateSubject.next({
+            status: 'authenticated',
+            user: { uid: 'seller', isAnonymous: false } as never,
+          });
+          await vi.advanceTimersByTimeAsync(100);
+          watchers[1].next({ ...missing, ref: { id: 'seller' } });
+          expect(replies).toHaveLength(2);
+          expect(replies[0].observed).toBe(false);
+          // The first account's deadline has passed: nothing of it fires.
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+          expect(timedOut()).toEqual([]);
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+          await vi.advanceTimersByTimeAsync(1);
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+          expect(states.at(-1)?.user?.uid).toBe('seller');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('the listener retiring (its error) cancels the bound', async () => {
+        vi.useFakeTimers();
+        try {
+          const { watchers, replies } = await signInWithInitInFlight();
+          watchers[0].error(new Error('listen failed'));
+          expect(replies[0].observed).toBe(false);
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(timedOut()).toEqual([]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('dies with its injector', async () => {
+        vi.useFakeTimers();
+        try {
+          await signInWithInitInFlight();
+          const logError = errorLogger().logError;
+          TestBed.resetTestingModule();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(logError).not.toHaveBeenCalled();
         } finally {
           vi.useRealTimers();
         }
@@ -1352,6 +1539,54 @@ describe('SneatUserService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("the email sign-up form's API token", () => {
+    const signIn = (uid: string) =>
+      authStateSubject.next({
+        status: 'authenticated',
+        user: { uid, isAnonymous: false } as never,
+      });
+
+    it('is dropped unless it is the signed-in account\'s when an account signs in', () => {
+      signIn('buyer');
+      expect(sneatApiServiceMock.clearApiAuthTokenUnlessFor).toHaveBeenCalledExactlyOnceWith(
+        'buyer',
+      );
+    });
+
+    it('is dropped on sign-out', () => {
+      signIn('buyer');
+      sneatApiServiceMock.clearApiAuthTokenUnlessFor.mockClear();
+      authStateSubject.next({ status: 'notAuthenticated' });
+      expect(sneatApiServiceMock.clearApiAuthTokenUnlessFor).toHaveBeenCalledExactlyOnceWith(
+        undefined,
+      );
+    });
+
+    it("is dropped unless it is the next account's when another account is still getting its token", () => {
+      signIn('buyer');
+      sneatApiServiceMock.clearApiAuthTokenUnlessFor.mockClear();
+      authStateSubject.next({
+        status: 'authenticating',
+        user: { uid: 'seller', isAnonymous: false } as never,
+      } as never);
+      expect(sneatApiServiceMock.clearApiAuthTokenUnlessFor).toHaveBeenCalledExactlyOnceWith(
+        'seller',
+      );
+    });
+
+    it("is kept through the same account's token refresh", () => {
+      signIn('buyer');
+      sneatApiServiceMock.clearApiAuthTokenUnlessFor.mockClear();
+      authStateSubject.next({
+        status: 'authenticated',
+        loadingPhase: 'getting-token',
+        user: { uid: 'buyer', isAnonymous: false } as never,
+      } as never);
+      signIn('buyer');
+      expect(sneatApiServiceMock.clearApiAuthTokenUnlessFor).not.toHaveBeenCalled();
+    });
   });
 
   describe('email sign-up request (single-flight init_user_record)', () => {

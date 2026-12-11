@@ -44,7 +44,9 @@ const UsersCollection = 'users';
 
 /**
  * How long to wait, after init_user_record succeeded, for the user-record
- * listener to deliver the persisted record before reading it directly.
+ * listener to deliver the persisted record before reading it directly; also
+ * how long init_user_record itself may go unanswered before the record is
+ * reported failed, so Retry appears.
  *
  * The listener normally delivers within milliseconds of the API reply. The
  * Firestore emulator can deliver a just-created doc after it already reported
@@ -403,6 +405,7 @@ export class SneatUserService {
     this.pendingAuthState = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
     this.unsubscribeFromUserDoc();
+    this.dropApiTokenUnlessFor(authUser?.uid);
     if (!authUser) {
       if (this.userState$.value?.record !== null) {
         this.userState$.next({ ...this.userState$.value });
@@ -548,6 +551,7 @@ export class SneatUserService {
       this.currentAuthState = undefined;
       this.pendingUID = uid;
       this.unsubscribeFromUserDoc();
+      this.dropApiTokenUnlessFor(uid);
       if (hadCurrentUID) this.userChanged$.next(undefined);
     }
     this.userState$.next({
@@ -669,6 +673,12 @@ export class SneatUserService {
       watchGeneration,
     };
     this.activeInit = operation;
+    // Bound the request itself, not only the wait after its acknowledgement:
+    // an init_user_record that never answers would leave the account on
+    // "Preparing your account…" with no Retry. Armed before subscribing, so a
+    // synchronous reply clears it; the acknowledgement hands over to the
+    // readiness timer in the same slot, so the two never run at once.
+    this.armInitDispatchTimer(operation, authUser);
     const subscription = this.userRecordService.initUserRecord(request).subscribe({
       next: () => {
         if (this.activeInit === operation) this.activeInit = undefined;
@@ -687,6 +697,8 @@ export class SneatUserService {
       },
       error: (error) => {
         if (this.activeInit === operation) this.activeInit = undefined;
+        // Only this init's dispatch bound can be armed while it is subscribed.
+        this.clearReadinessTimer();
         if (
           this.watchGeneration !== watchGeneration ||
           !this.isCurrentAuthIdentity(uid, authUser, accountGeneration) ||
@@ -704,6 +716,38 @@ export class SneatUserService {
     // A synchronous reply has already cleared activeInit; keep the handle
     // only while the request is still in flight.
     if (this.activeInit === operation) operation.subscription = subscription;
+  }
+
+  /**
+   * Fails an init_user_record still unanswered after
+   * userRecordReadinessTimeoutMs, so Retry appears. It shares
+   * armReadinessTimer's slot, and that is its scope: everything that ends the
+   * wait for this init clears the slot first (the listener's teardown, which
+   * every watchGeneration and accountGeneration change goes through; the
+   * acknowledgement, which re-arms it for the readiness wait; an error; a
+   * delivered record), so it fires only while the current listener's init is
+   * unanswered and the record is still loading.
+   */
+  private armInitDispatchTimer(
+    operation: NonNullable<SneatUserService['activeInit']>,
+    authUser: ISneatAuthUser,
+  ): void {
+    // The slot is free here: a listener dispatches only while no init of its
+    // own is in flight, acknowledged or failed.
+    this.readinessTimer = setTimeout(() => {
+      this.readinessTimer = undefined;
+      // activeInit is retired with the listener, by Retry or sign-out.
+      operation.subscription?.unsubscribe();
+      this.setUserRecordStatus(
+        operation.uid,
+        { status: 'authenticated', user: authUser },
+        'failed',
+      );
+      this.errorLogger.logError(
+        new Error('init_user_record did not answer in time'),
+        'Failed to initialize user record',
+      );
+    }, userRecordReadinessTimeoutMs);
   }
 
   private clearReadinessTimer(): void {
@@ -880,6 +924,17 @@ export class SneatUserService {
     this.pendingAuthState = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
     this.unsubscribeFromUserDoc();
+    this.dropApiTokenUnlessFor(undefined);
+  }
+
+  /**
+   * Drops an API token the email sign-up form set for an account that is no
+   * longer the current one, so the next account's requests (its
+   * init_user_record on the public login route) never carry it.
+   */
+  private dropApiTokenUnlessFor(uid: string | undefined): void {
+    // Optional: @sneat/api before this method satisfies the peer range.
+    this.sneatApiService.clearApiAuthTokenUnlessFor?.(uid);
   }
 
   // private createUserRecord(userDocRef: DocumentReference, authUser: ISneatAuthUser): void {

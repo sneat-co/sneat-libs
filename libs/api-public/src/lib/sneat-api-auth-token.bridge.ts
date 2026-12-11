@@ -66,13 +66,38 @@ export class SneatApiAuthTokenBridge {
     };
   }
 
-  setExplicitToken(token?: string): void {
-    ++this.generation;
+  /**
+   * The account an explicit token was set for, while that token is still the
+   * bridge's state (the same generation); see clearExplicitTokenUnlessFor.
+   */
+  private explicitTokenOwner?: { uid: string; generation: number };
+
+  /**
+   * Sets the token API requests carry until an adapter or another explicit
+   * token replaces it. Give the account's uid to have
+   * clearExplicitTokenUnlessFor drop the token once that account is gone.
+   */
+  setExplicitToken(token?: string, uid?: string): void {
+    const generation = ++this.generation;
+    this.explicitTokenOwner = token && uid ? { uid, generation } : undefined;
     this.state.next(
       token
         ? { status: 'authenticated', token }
         : { status: 'unauthenticated' },
     );
+  }
+
+  /**
+   * Drops an explicit token set for another account than uid (or for any
+   * account, when uid is undefined), so the next account's requests never
+   * carry it. Leaves alone a token set without a uid and any state an adapter
+   * or a later explicit token has since replaced it with.
+   */
+  clearExplicitTokenUnlessFor(uid?: string): void {
+    const owner = this.explicitTokenOwner;
+    if (!owner || owner.generation !== this.generation || owner.uid === uid)
+      return;
+    this.setExplicitToken(undefined);
   }
 
   resolvedToken(forceRefresh = false): Observable<string> {
