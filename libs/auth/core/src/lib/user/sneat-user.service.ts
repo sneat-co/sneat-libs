@@ -657,6 +657,10 @@ export class SneatUserService {
       this.activeInit.accountGeneration === accountGeneration &&
       this.activeInit.watchGeneration === watchGeneration
     ) {
+      // Still unanswered, and the record is missing again after a snapshot
+      // reported it ready (which cleared the bound): bound the wait again.
+      if (!this.readinessTimer)
+        this.armInitDispatchTimer(this.activeInit, authUser);
       return;
     }
     const planned = this.initUserRecordRequestFor(authUser);
@@ -733,7 +737,7 @@ export class SneatUserService {
     authUser: ISneatAuthUser,
   ): void {
     // The slot is free here: a listener dispatches only while no init of its
-    // own is in flight, acknowledged or failed.
+    // own is in flight, acknowledged or failed, and re-arms only when free.
     this.readinessTimer = setTimeout(() => {
       this.readinessTimer = undefined;
       // activeInit is retired with the listener, by Retry or sign-out.

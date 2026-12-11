@@ -837,6 +837,42 @@ describe('SneatUserService', () => {
         }
       });
 
+      it('is bounded again when the record goes missing after a ready snapshot', async () => {
+        vi.useFakeTimers();
+        try {
+          const { watchers, replies, states } = await signInWithInitInFlight();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+          // Another tab created the record, then it was deleted.
+          watchers[0].next(persisted('Other tab'));
+          expect(states.at(-1)?.userRecordStatus).toBe('ready');
+          watchers[0].next(missing);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+          expect(replies).toHaveLength(1); // the same init is still in flight
+
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+          await vi.advanceTimersByTimeAsync(1);
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+          expect(replies[0].observed).toBe(false);
+          expect(timedOut()).toHaveLength(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('a repeated missing snapshot does not move the deadline', async () => {
+        vi.useFakeTimers();
+        try {
+          const { watchers, states } = await signInWithInitInFlight();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+          watchers[0].next(missing);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it('dies with its injector', async () => {
         vi.useFakeTimers();
         try {
