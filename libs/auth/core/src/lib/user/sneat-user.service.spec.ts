@@ -1620,21 +1620,126 @@ describe('SneatUserService', () => {
       }
     });
 
-    it('stops holding after the readiness timeout: the account initializes without sign-up data, and stays bounded', async () => {
+    it('fails after the readiness timeout without sending anything, and keeps the request', async () => {
       vi.useFakeTimers();
       try {
-        const { runTransaction } = await import('firebase/firestore');
-        vi.mocked(runTransaction).mockImplementationOnce((async (_db, update) =>
-          update({ get: async () => persisted('new-uid') } as never)) as never);
-        service.expectEmailSignUp(signUpRequest);
+        const signUp = service.expectEmailSignUp(signUpRequest);
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
         await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
-        expect(initRequests()).toEqual([]);
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
 
         await vi.advanceTimersByTimeAsync(1);
-        expect(initRequests()).toEqual([minimalRequestFor('pat@example.test')]);
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        expect(initRequests()).toEqual([]);
+
+        // Retry before the report holds again...
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(missing('new-uid'));
+        expect(initRequests()).toEqual([]);
         await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
-        expect(states.at(-1)?.userRecordStatus).toBe('ready');
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+
+        // ...and Retry after it sends the full request once.
+        signUp.accountCreated('new-uid');
+        expect(initRequests()).toEqual([]);
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[2].next(missing('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('fails at the deadline even during a same-UID token refresh', async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        authStateSubject.next({
+          status: 'authenticating',
+          loadingPhase: 'getting-token',
+          user: user('new-uid', 'pat@example.test'),
+        } as never);
+
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        expect(initRequests()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("another missing snapshot does not move the hold's deadline", async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest);
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1000);
+
+        watcher.next(missing('new-uid'));
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        expect(initRequests()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("another attempt's withdrawal does not move the hold's deadline", async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest);
+        const other = service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1000);
+
+        other.withdraw();
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        expect(initRequests()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a sign-up that reports after its account signed out still initializes that account, once', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        authStateSubject.next({ status: 'notAuthenticated' } as never);
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        expect(initRequests()).toEqual([]);
+
+        signUp.accountCreated('new-uid');
+        expect(initRequests()).toEqual([]);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a hold dies with its injector', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        const statesBefore = states.length;
+        TestBed.resetTestingModule();
+
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        signUp.accountCreated('new-uid');
+
+        expect(states).toHaveLength(statesBefore);
+        expect(initRequests()).toEqual([]);
       } finally {
         vi.useRealTimers();
       }

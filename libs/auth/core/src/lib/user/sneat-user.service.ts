@@ -73,15 +73,13 @@ export interface IEmailSignUpAttempt {
    * its token, if it has to): its record is initialized with the request.
    */
   accountCreated(uid: string): void;
-  /** Creating the account failed: forget the request. */
+  /** Creating the account, or reading its token, failed: forget the request. */
   withdraw(): void;
 }
 
 interface IEmailSignUp {
   readonly request: IEmailSignUpInitRequest;
   uid?: string;
-  /** It held an init past userRecordReadinessTimeoutMs: it no longer holds. */
-  holdExpired?: boolean;
 }
 
 const sameEmail = (a?: string | null, b?: string | null): boolean =>
@@ -271,7 +269,6 @@ export class SneatUserService {
       if (signUp.uid === authUser.uid) request = signUp.request;
       else if (
         !signUp.uid &&
-        !signUp.holdExpired &&
         sameEmail(signUp.request.email, authUser.email)
       )
         pending = true;
@@ -283,14 +280,20 @@ export class SneatUserService {
   private holdInit(authUser: ISneatAuthUser): void {
     if (this.deferredInit) return; // already held, and already bounded
     const timer = setTimeout(() => {
-      // The sign-up never reported its account (e.g. its token read hangs):
-      // stop holding, so the account initializes without its sign-up data
-      // rather than wait for ever. A later report still binds the request.
-      for (const signUp of this.emailSignUps) {
-        if (!signUp.uid && sameEmail(signUp.request.email, authUser.email))
-          signUp.holdExpired = true;
-      }
-      this.resumeDeferredInit();
+      // The sign-up has not reported its account (e.g. its token read hangs).
+      // Send nothing: before the report the API may not have this account's
+      // token. Fail, so the user gets Retry; the request is kept, and a Retry
+      // after the report sends it.
+      this.deferredInit = undefined;
+      this.setUserRecordStatus(
+        authUser.uid,
+        { status: 'authenticated', user: authUser },
+        'failed',
+      );
+      this.errorLogger.logError(
+        new Error('email sign-up did not report its account in time'),
+        'User record not initialized',
+      );
     }, userRecordReadinessTimeoutMs);
     this.deferredInit = { authUser, timer };
   }
@@ -305,10 +308,15 @@ export class SneatUserService {
     // During a same-UID token refresh the listener holds init as well; the
     // refreshed auth state resumes it.
     if (!deferred || this.pendingAuthState) return;
-    this.clearDeferredInit();
     // 'ready': nothing to initialize. 'failed': Retry initializes again.
-    if (this.userState$.value.userRecordStatus === 'loading')
-      this.initUserRecordFromAuthUser(deferred.authUser);
+    if (this.userState$.value.userRecordStatus !== 'loading') {
+      this.clearDeferredInit();
+      return;
+    }
+    // Still held (e.g. another attempt withdrew): keep the hold's deadline.
+    if (!this.initUserRecordRequestFor(deferred.authUser)) return;
+    this.clearDeferredInit();
+    this.initUserRecordFromAuthUser(deferred.authUser);
   }
 
   /**

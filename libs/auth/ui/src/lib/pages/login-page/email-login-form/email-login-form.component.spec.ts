@@ -795,7 +795,7 @@ describe('EmailLoginFormComponent', () => {
         expect(el().querySelector('.existing-account-hint')).toBeNull();
       });
 
-      it('still reports the account to SneatUserService when its token cannot be read', async () => {
+      it('withdraws the sign-up when the new account token cannot be read', async () => {
         const failure = Object.assign(new Error('offline'), {
           code: 'auth/network-request-failed',
         });
@@ -812,8 +812,9 @@ describe('EmailLoginFormComponent', () => {
         actionButton('Sign up').click();
         await settle();
 
-        expect(accountCreated).toHaveBeenCalledExactlyOnceWith('new-uid');
-        expect(withdrawSignUp).not.toHaveBeenCalled();
+        expect(withdrawSignUp).toHaveBeenCalledOnce();
+        expect(accountCreated).not.toHaveBeenCalled();
+        expect(setApiAuthToken).not.toHaveBeenCalled();
         expect(loggedIn).not.toHaveBeenCalled();
         expect(logEvent).toHaveBeenCalledWith(
           'FirebaseGetIdTokenFailed',
@@ -841,7 +842,8 @@ describe('EmailLoginFormComponent', () => {
 
         expect(setApiAuthToken).not.toHaveBeenCalled();
         expect(loggedIn).not.toHaveBeenCalled();
-        expect(accountCreated).toHaveBeenCalledExactlyOnceWith('new-uid');
+        expect(withdrawSignUp).toHaveBeenCalledOnce();
+        expect(accountCreated).not.toHaveBeenCalled();
         expect(
           (component as unknown as { signingWith: () => unknown }).signingWith(),
         ).toBeUndefined();

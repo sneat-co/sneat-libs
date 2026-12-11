@@ -233,7 +233,9 @@ export class EmailLoginFormComponent implements OnInit {
     try {
       token = await user.getIdToken();
     } catch (e) {
-      signUp.accountCreated(user.uid);
+      // Without this account's token the service must not send its request:
+      // it initializes the account as any other, without the sign-up data.
+      signUp.withdraw();
       this.handleError(
         e,
         'Failed to get Firebase ID token',
@@ -244,7 +246,7 @@ export class EmailLoginFormComponent implements OnInit {
     if (this.afAuth.currentUser?.uid !== user.uid) {
       // Another account signed in meanwhile: its API requests must not carry
       // this account's token, and it is not this form's sign-in.
-      signUp.accountCreated(user.uid);
+      signUp.withdraw();
       this.setSigningWith(undefined);
       return;
     }
