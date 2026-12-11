@@ -132,6 +132,12 @@ export class SneatUserService {
    */
   private readonly emailSignUps = new Set<IEmailSignUp>();
   /**
+   * Sign-up requests sent for a record that already existed; scoped to the
+   * current listener like activeInit, so an identity change cancels one still
+   * waiting for a token rather than let it go out under the next account's.
+   */
+  private readyRecordSends = new Subscription();
+  /**
    * The current listener's init, held for an email sign-up that has not yet
    * reported its account; retired with the listener. Its timer bounds the
    * hold by userRecordReadinessTimeoutMs.
@@ -163,6 +169,8 @@ export class SneatUserService {
     this.directlyReadRecord = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
     this.clearDeferredInit();
+    this.readyRecordSends.unsubscribe();
+    this.readyRecordSends = new Subscription();
     this.activeInit?.subscription?.unsubscribe();
     this.activeInit = undefined;
     clearTimeout(this.watchTimer);
@@ -264,10 +272,15 @@ export class SneatUserService {
       this.emailSignUps.delete(signUp);
       if (!signUp.sent) {
         signUp.sent = true;
-        this.userRecordService.initUserRecord(signUp.request).subscribe({
-          error: (error) =>
-            this.errorLogger.logError(error, 'Failed to initialize user record'),
-        });
+        this.readyRecordSends.add(
+          this.userRecordService.initUserRecord(signUp.request).subscribe({
+            error: (error) =>
+              this.errorLogger.logError(
+                error,
+                'Failed to initialize user record',
+              ),
+          }),
+        );
       }
     }
   }

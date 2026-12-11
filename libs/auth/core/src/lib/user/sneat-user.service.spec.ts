@@ -1819,6 +1819,24 @@ describe('SneatUserService', () => {
       }
     });
 
+    it("cancels a ready-record send still waiting when another account takes over, so it never carries that account's token", async () => {
+      vi.useFakeTimers();
+      try {
+        const reply = new Subject<{ id: string }>();
+        userRecordServiceMock.initUserRecord.mockReturnValueOnce(reply);
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        (await signIn('new-uid', 'pat@example.test')).next(persisted('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+        expect(reply.observed).toBe(true);
+
+        await signIn('other-uid', 'other@example.test');
+
+        expect(reply.observed).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('a hold ends when the listener delivers the record: no failure at the deadline', async () => {
       vi.useFakeTimers();
       try {
