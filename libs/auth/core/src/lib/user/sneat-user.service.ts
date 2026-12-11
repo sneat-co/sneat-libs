@@ -285,9 +285,10 @@ export class SneatUserService {
                   !this.isCurrentIdentity(uid, currentAuthState, generation)
                 )
                   return;
-                this.deferredMissingUserDocSnapshot = undefined;
-                this.setUserRecordStatus(uid, currentAuthState, 'failed');
+                // Retire the listener first, so a subscriber that retries as soon
+                // as it sees 'failed' starts a watch nothing here tears down.
                 this.unsubscribeFromUserDoc();
+                this.setUserRecordStatus(uid, currentAuthState, 'failed');
                 this.errorLogger.logError(err, 'Failed to read user record');
               },
             }),
