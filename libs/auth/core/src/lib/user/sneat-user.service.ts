@@ -86,6 +86,11 @@ interface IEmailSignUp {
   sent?: boolean;
   /** A send of the request is in flight. */
   inFlight?: boolean;
+  /**
+   * The last send onUserRecordReady made of the request; an init takes over
+   * from it (cancels it). Once answered or cancelled it is closed: harmless.
+   */
+  readySend?: Subscription;
 }
 
 const sameEmail = (a?: string | null, b?: string | null): boolean =>
@@ -285,21 +290,24 @@ export class SneatUserService {
       }
       signUp.sent = true;
       signUp.inFlight = true;
-      this.readyRecordSends.add(
-        this.userRecordService.initUserRecord(signUp.request).subscribe({
-          next: () => this.finishedSend(signUp),
-          error: (error) => {
-            this.finishedSend(signUp);
-            this.errorLogger.logError(error, 'Failed to initialize user record');
-          },
-        }),
-      );
+      // Answered, it was applied to the existing record (or failed, logged,
+      // as the form's own POST was): forget the request either way.
+      const answered = () => this.emailSignUps.delete(signUp);
+      const send = this.userRecordService.initUserRecord(signUp.request).subscribe({
+        next: answered,
+        error: (error) => {
+          answered();
+          this.errorLogger.logError(error, 'Failed to initialize user record');
+        },
+      });
+      signUp.readySend = send;
+      this.readyRecordSends.add(send);
     }
   }
 
   /**
-   * A send of the sign-up's request was answered: forget it once ready. (Its
-   * callbacks run only for the current account: identity changes cancel it.)
+   * An init carrying the sign-up's request was answered: forget it once ready.
+   * (Its callbacks run only for the current account: identity changes cancel it.)
    */
   private finishedSend(signUp: IEmailSignUp): void {
     signUp.inFlight = false;
@@ -700,6 +708,10 @@ export class SneatUserService {
     }
     this.clearDeferredInit();
     const { request, signUp } = planned;
+    // One send per request at a time: an init (bounded, and retried) takes
+    // over from a ready-record send still unanswered when the record went
+    // missing again.
+    signUp?.readySend?.unsubscribe();
     if (signUp) {
       signUp.sent = true;
       signUp.inFlight = true;

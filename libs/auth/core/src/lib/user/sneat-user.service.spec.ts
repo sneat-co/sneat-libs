@@ -2199,6 +2199,58 @@ describe('SneatUserService', () => {
       }
     });
 
+    it('an init takes over from a ready-record send still unanswered when the record goes missing', async () => {
+      vi.useFakeTimers();
+      try {
+        const readySend = new Subject<{ id: string }>();
+        const init = new Subject<{ id: string }>();
+        userRecordServiceMock.initUserRecord
+          .mockReturnValueOnce(readySend)
+          .mockReturnValueOnce(init)
+          .mockReturnValueOnce(of({ id: 'new-uid' }));
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(persisted('new-uid'));
+        watcher.next(missing('new-uid'));
+
+        // One send at a time: the init replaced the ready-record send.
+        expect(initRequests()).toEqual([signUpRequest, signUpRequest]);
+        expect(readySend.observed).toBe(false);
+        expect(init.observed).toBe(true);
+
+        // The init's cancellation keeps the request for Retry.
+        watcher.error(new Error('listen failed'));
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(persisted('new-uid'));
+        expect(initRequests()).toEqual([
+          signUpRequest,
+          signUpRequest,
+          signUpRequest,
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('an answered ready-record send leaves nothing to take over', async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(persisted('new-uid'));
+        watcher.next(missing('new-uid'));
+
+        // Answered at once and forgotten: a recreate gets the minimal request.
+        expect(initRequests()).toEqual([
+          signUpRequest,
+          minimalRequestFor('pat@example.test'),
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("sends a failed init's request when the record turns out ready", async () => {
       vi.useFakeTimers();
       try {
