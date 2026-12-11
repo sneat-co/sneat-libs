@@ -19,7 +19,7 @@ export abstract class SpaceModuleBaseComponent<
     super.onSpaceIdChanged();
     this.spaceModuleService
       .watchSpaceModuleRecord(this.space.id)
-      .pipe(takeUntil(this.spaceIDChanged$))
+      .pipe(takeUntil(this.spaceIDSwitched$))
       .subscribe({
         next: (o) => {
           this.spaceModuleDbo$.next(o.dbo);
