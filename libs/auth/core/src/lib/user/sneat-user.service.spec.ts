@@ -10,7 +10,11 @@ import {
   ISneatAuthState,
 } from '../sneat-auth-state-service';
 import { UserRecordService } from './user-record.service';
-import { SneatUserService } from './sneat-user.service';
+import {
+  SneatUserService,
+  userRecordDirectReadAttempts,
+  userRecordReadinessTimeoutMs,
+} from './sneat-user.service';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { of, NEVER, Subject, firstValueFrom, throwError } from 'rxjs';
 
@@ -24,6 +28,8 @@ vi.mock('firebase/firestore', async () => {
       .mockReturnValue({ id: 'users' } as unknown as CollectionReference),
     doc: vi.fn(),
     onSnapshot: vi.fn(),
+    // Pending by default, like a slow network: tests that read set their own.
+    runTransaction: vi.fn(() => new Promise(() => undefined)),
   };
 });
 
@@ -262,6 +268,530 @@ describe('SneatUserService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('bounded wait for the persisted record after init', () => {
+    type Watcher = {
+      next: (snapshot: unknown) => void;
+      error: (error: unknown) => void;
+    };
+    const missing = { ref: { id: 'buyer' }, exists: () => false, data: () => undefined };
+    const persisted = (title: string) => ({
+      ref: { id: 'buyer' },
+      exists: () => true,
+      data: () => ({ title }),
+    });
+
+    beforeEach(async () => {
+      const { runTransaction } = await import('firebase/firestore');
+      vi.mocked(runTransaction).mockReset();
+      vi.mocked(runTransaction).mockImplementation(
+        (() => new Promise(() => undefined)) as never,
+      );
+    });
+
+    const errorLogger = () =>
+      TestBed.inject(ErrorLogger) as unknown as {
+        logError: ReturnType<typeof vi.fn>;
+      };
+
+    async function signInAndAcknowledgeInit() {
+      const { doc, onSnapshot } = await import('firebase/firestore');
+      vi.mocked(doc).mockReturnValue({ id: 'buyer', firestore: {} } as never);
+      const watchers: Watcher[] = [];
+      vi.mocked(onSnapshot).mockImplementation(((_reference, observer) => {
+        watchers.push(observer as Watcher);
+        return vi.fn();
+      }) as never);
+      userRecordServiceMock.initUserRecord.mockReturnValue(
+        of({ id: 'buyer', title: 'Buyer' }),
+      );
+      const states: import('./sneat-user.service').ISneatUserState[] = [];
+      service.userState.subscribe((state) => states.push(state));
+      authStateSubject.next({
+        status: 'authenticated',
+        user: { uid: 'buyer', isAnonymous: false } as never,
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      // The listener reports the record missing; the service calls init, which succeeds.
+      watchers[0].next(missing);
+      expect(userRecordServiceMock.initUserRecord).toHaveBeenCalledOnce();
+      expect(states.at(-1)?.userRecordStatus).toBe('loading');
+      return { watchers, states };
+    }
+
+    it('reads the record directly when the listener never delivers it', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        const get = vi.fn(async () => persisted('Read directly'));
+        vi.mocked(runTransaction).mockImplementation((async (_db, update) =>
+          update({ get } as never)) as never);
+        const { watchers, states } = await signInAndAcknowledgeInit();
+
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs - 1);
+        expect(runTransaction).not.toHaveBeenCalled();
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(runTransaction).toHaveBeenCalledOnce();
+        expect(vi.mocked(runTransaction).mock.calls[0][0]).toBe(firestoreMock);
+        expect(get).toHaveBeenCalledWith({ id: 'buyer', firestore: {} });
+        expect(states.at(-1)).toMatchObject({
+          record: { title: 'Read directly' },
+          userRecordStatus: 'ready',
+        });
+
+        // A stale "missing" snapshot from the lagging listener must not undo readiness.
+        watchers[0].next(missing);
+        expect(states.at(-1)).toMatchObject({
+          record: { title: 'Read directly' },
+          userRecordStatus: 'ready',
+        });
+        expect(userRecordServiceMock.initUserRecord).toHaveBeenCalledOnce();
+
+        // Later updates the listener does deliver still apply.
+        watchers[0].next(persisted('Renamed'));
+        expect(states.at(-1)).toMatchObject({
+          record: { title: 'Renamed' },
+          userRecordStatus: 'ready',
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('carries the latest same-account auth state into a directly read record', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        vi.mocked(runTransaction).mockImplementation((async (_db, update) =>
+          update({ get: async () => persisted('Read directly') } as never)) as never);
+        const { states } = await signInAndAcknowledgeInit();
+        // e.g. a linked provider updates the display name; no listener snapshot follows.
+        authStateSubject.next({
+          status: 'authenticated',
+          user: { uid: 'buyer', isAnonymous: false, displayName: 'Buyer B.' } as never,
+        });
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(states.at(-1)).toMatchObject({
+          user: { uid: 'buyer', displayName: 'Buyer B.' },
+          record: { title: 'Read directly' },
+          userRecordStatus: 'ready',
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not read directly when the listener delivers the record in time', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        const { watchers, states } = await signInAndAcknowledgeInit();
+        watchers[0].next(persisted('Persisted buyer'));
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        expect(runTransaction).not.toHaveBeenCalled();
+        expect(states.at(-1)).toMatchObject({
+          record: { title: 'Persisted buyer' },
+          userRecordStatus: 'ready',
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('fails when the direct read finds no record, and Retry initializes again', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        vi.mocked(runTransaction)
+          .mockImplementationOnce((async (_db, update) =>
+            update({ get: async () => missing } as never)) as never)
+          .mockImplementationOnce((async (_db, update) =>
+            update({ get: async () => persisted('Second try') } as never)) as never);
+        const { watchers, states } = await signInAndAcknowledgeInit();
+
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        expect(errorLogger().logError).toHaveBeenCalledWith(
+          expect.any(Error),
+          'User record not ready after init',
+        );
+
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(watchers).toHaveLength(2);
+        watchers[1].next(missing);
+        // The acknowledgement was forgotten, so Retry calls init again...
+        expect(userRecordServiceMock.initUserRecord).toHaveBeenCalledTimes(2);
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        // ...and its acknowledgement is bounded again.
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).toHaveBeenCalledTimes(2);
+        expect(states.at(-1)).toMatchObject({
+          record: { title: 'Second try' },
+          userRecordStatus: 'ready',
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps waiting while direct reads error, then fails after the last attempt', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        const offline = new Error('offline');
+        vi.mocked(runTransaction).mockRejectedValue(offline);
+        const { states } = await signInAndAcknowledgeInit();
+        for (let i = 1; i < userRecordDirectReadAttempts; i++) {
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(runTransaction).toHaveBeenCalledTimes(i);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        }
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).toHaveBeenCalledTimes(userRecordDirectReadAttempts);
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        expect(errorLogger().logError).toHaveBeenCalledWith(
+          offline,
+          'User record not ready after init',
+        );
+        expect(vi.mocked(runTransaction).mock.calls[0][2]).toEqual({
+          maxAttempts: 1,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('becomes ready when a direct read succeeds after an error', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        vi.mocked(runTransaction)
+          .mockRejectedValueOnce(new Error('offline'))
+          .mockImplementationOnce((async (_db, update) =>
+            update({ get: async () => persisted('Back online') } as never)) as never);
+        const { states } = await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        expect(states.at(-1)).toMatchObject({
+          record: { title: 'Back online' },
+          userRecordStatus: 'ready',
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('lets the listener win over a direct read still in flight', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        let resolveRead: (snapshot: unknown) => void = () => undefined;
+        vi.mocked(runTransaction).mockImplementation(
+          (() => new Promise((resolve) => (resolveRead = resolve))) as never,
+        );
+        const { watchers, states } = await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        watchers[0].next(persisted('From listener'));
+        resolveRead(missing);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(states.at(-1)).toMatchObject({
+          record: { title: 'From listener' },
+          userRecordStatus: 'ready',
+        });
+        expect(errorLogger().logError).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('re-initializes on Retry after the listener errors post-acknowledgement', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        const { watchers, states } = await signInAndAcknowledgeInit();
+        watchers[0].error(new Error('listen failed'));
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        // The failed listener's bound is gone with it.
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).not.toHaveBeenCalled();
+
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(missing);
+        expect(userRecordServiceMock.initUserRecord).toHaveBeenCalledTimes(2);
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not arm the bound for an init reply that arrives after the listener failed', async () => {
+      vi.useFakeTimers();
+      try {
+        const { doc, onSnapshot, runTransaction } = await import(
+          'firebase/firestore'
+        );
+        vi.mocked(doc).mockReturnValue({ id: 'buyer' } as never);
+        const watchers: Watcher[] = [];
+        vi.mocked(onSnapshot).mockImplementation(((_reference, observer) => {
+          watchers.push(observer as Watcher);
+          return vi.fn();
+        }) as never);
+        const reply = new Subject<{ id: string; title: string }>();
+        userRecordServiceMock.initUserRecord.mockReturnValue(reply);
+        const states: import('./sneat-user.service').ISneatUserState[] = [];
+        service.userState.subscribe((state) => states.push(state));
+        authStateSubject.next({
+          status: 'authenticated',
+          user: { uid: 'buyer', isAnonymous: false } as never,
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[0].next(missing);
+        watchers[0].error(new Error('listen failed'));
+        reply.next({ id: 'buyer', title: 'Buyer' });
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        expect(runTransaction).not.toHaveBeenCalled();
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ignores a direct read from before Retry', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        let resolveRead: (snapshot: unknown) => void = () => undefined;
+        vi.mocked(runTransaction).mockImplementation(
+          (() => new Promise((resolve) => (resolveRead = resolve))) as never,
+        );
+        const { watchers, states } = await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).toHaveBeenCalledOnce();
+        const staleRead = resolveRead;
+        watchers[0].error(new Error('listen failed'));
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(missing);
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        // The old read finding no record must not fail the new attempt.
+        staleRead(missing);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        expect(errorLogger().logError).not.toHaveBeenCalledWith(
+          expect.anything(),
+          'User record not ready after init',
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    describe('Retry while the first init_user_record is still in flight', () => {
+      async function failListenerWithInitInFlight() {
+        const { doc, onSnapshot } = await import('firebase/firestore');
+        vi.mocked(doc).mockReturnValue({ id: 'buyer' } as never);
+        const watchers: Watcher[] = [];
+        vi.mocked(onSnapshot).mockImplementation(((_reference, observer) => {
+          watchers.push(observer as Watcher);
+          return vi.fn();
+        }) as never);
+        const replies: Array<Subject<{ id: string; title: string }>> = [];
+        userRecordServiceMock.initUserRecord.mockImplementation(() => {
+          const reply = new Subject<{ id: string; title: string }>();
+          replies.push(reply);
+          return reply;
+        });
+        const states: import('./sneat-user.service').ISneatUserState[] = [];
+        service.userState.subscribe((state) => states.push(state));
+        authStateSubject.next({
+          status: 'authenticated',
+          user: { uid: 'buyer', isAnonymous: false } as never,
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[0].next(missing);
+        expect(replies).toHaveLength(1);
+        watchers[0].error(new Error('listen failed'));
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(missing);
+        return { watchers, replies, states };
+      }
+
+      it('sends its own init instead of waiting on the old one', async () => {
+        vi.useFakeTimers();
+        try {
+          const { replies, states } = await failListenerWithInitInFlight();
+          expect(replies).toHaveLength(2);
+          expect(replies[0].observed).toBe(false); // the old request was cancelled
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("ignores the old init's late error", async () => {
+        vi.useFakeTimers();
+        try {
+          const { replies, states } = await failListenerWithInitInFlight();
+          replies[0].error(new Error('late'));
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("bounds the wait by the new init's reply, not the old one's", async () => {
+        vi.useFakeTimers();
+        try {
+          const { runTransaction } = await import('firebase/firestore');
+          const { replies } = await failListenerWithInitInFlight();
+          replies[0].next({ id: 'buyer', title: 'Buyer' });
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+          expect(runTransaction).not.toHaveBeenCalled();
+          replies[1].next({ id: 'buyer', title: 'Buyer' });
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(runTransaction).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    it('drops the stale-snapshot guard with its listener, so Retry is not stuck', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        vi.mocked(runTransaction).mockImplementation((async (_db, update) =>
+          update({ get: async () => persisted('Read directly') } as never)) as never);
+        const { watchers, states } = await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(states.at(-1)?.userRecordStatus).toBe('ready');
+        watchers[0].error(new Error('listen failed'));
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(missing);
+        expect(userRecordServiceMock.initUserRecord).toHaveBeenCalledTimes(2);
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('stops the bound and the listener when its injector is destroyed', async () => {
+      vi.useFakeTimers();
+      try {
+        const { onSnapshot, runTransaction } = await import('firebase/firestore');
+        await signInAndAcknowledgeInit();
+        const unsubscribe = vi.mocked(onSnapshot).mock.results[0]
+          .value as ReturnType<typeof vi.fn>;
+        expect(unsubscribe).not.toHaveBeenCalled();
+        TestBed.resetTestingModule();
+        expect(unsubscribe).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        expect(runTransaction).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not read directly after the user signs out', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        await signInAndAcknowledgeInit();
+        authStateSubject.next({ status: 'notAuthenticated' } as never);
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        expect(runTransaction).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ignores a direct read that rejects after the user signed out', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        let rejectRead: (error: unknown) => void = () => undefined;
+        // The last attempt is the one whose failure would be reported.
+        for (let i = 1; i < userRecordDirectReadAttempts; i++) {
+          vi.mocked(runTransaction).mockRejectedValueOnce(new Error('offline'));
+        }
+        vi.mocked(runTransaction).mockImplementationOnce(
+          (() => new Promise((_resolve, reject) => (rejectRead = reject))) as never,
+        );
+        await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(
+          userRecordReadinessTimeoutMs * userRecordDirectReadAttempts,
+        );
+        expect(runTransaction).toHaveBeenCalledTimes(userRecordDirectReadAttempts);
+        authStateSubject.next({ status: 'notAuthenticated' } as never);
+        rejectRead(new Error('offline'));
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        // Neither re-armed nor reported.
+        expect(runTransaction).toHaveBeenCalledTimes(userRecordDirectReadAttempts);
+        expect(errorLogger().logError).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not apply account A's direct read to account B", async () => {
+      vi.useFakeTimers();
+      try {
+        const { doc, runTransaction } = await import('firebase/firestore');
+        let resolveRead: (snapshot: unknown) => void = () => undefined;
+        vi.mocked(runTransaction).mockImplementation(
+          (() => new Promise((resolve) => (resolveRead = resolve))) as never,
+        );
+        const { states } = await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).toHaveBeenCalledOnce();
+        vi.mocked(doc).mockReturnValue({ id: 'other' } as never);
+        authStateSubject.next({
+          status: 'authenticated',
+          user: { uid: 'other', isAnonymous: false } as never,
+        });
+        resolveRead(persisted('Buyer record'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(states.at(-1)).toMatchObject({
+          user: { uid: 'other' },
+          userRecordStatus: 'loading',
+        });
+        expect(states.at(-1)?.record).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ignores a direct read that resolves after the user signed out', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        let resolveRead: (snapshot: unknown) => void = () => undefined;
+        vi.mocked(runTransaction).mockImplementation(
+          (() => new Promise((resolve) => (resolveRead = resolve))) as never,
+        );
+        const { states } = await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).toHaveBeenCalledOnce();
+        authStateSubject.next({ status: 'notAuthenticated' } as never);
+        const signedOut = states.at(-1);
+        resolveRead(persisted('Too late'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(states.at(-1)).toBe(signedOut);
+        expect(states.at(-1)?.userRecordStatus).not.toBe('ready');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('initializes the record of an account with several linked providers without sending "firebase" as its provider (init_user_record 400)', async () => {
