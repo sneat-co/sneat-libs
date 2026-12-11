@@ -1422,10 +1422,28 @@ describe('SneatUserService', () => {
     const initRequests = () =>
       userRecordServiceMock.initUserRecord.mock.calls.map(([request]) => request);
 
-    it('initializes the new account once, with the names and Space the form collected', async () => {
+    it('holds the init of the new account until its sign-up reports the account, then sends the full request once', async () => {
       vi.useFakeTimers();
       try {
-        service.expectEmailSignUp(signUpRequest);
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        watcher.next(missing('new-uid'));
+        expect(initRequests()).toEqual([]);
+        expect(states.at(-1)?.userRecordStatus).toBe('loading');
+
+        signUp.accountCreated('new-uid');
+
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends the full request once when the account is reported before the listener sees the record missing', async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
 
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
 
@@ -1435,41 +1453,23 @@ describe('SneatUserService', () => {
       }
     });
 
-    it('matches the account by email whatever its case', async () => {
+    it('holds an account whose email matches whatever its case', async () => {
       vi.useFakeTimers();
       try {
-        service.expectEmailSignUp({ ...signUpRequest, email: 'Pat@Example.Test ' });
-
-        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
-
-        expect(initRequests()).toEqual([
-          { ...signUpRequest, email: 'Pat@Example.Test ' },
-        ]);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it('keeps the request while the previous (anonymous) identity is still signed in', async () => {
-      vi.useFakeTimers();
-      try {
-        authStateSubject.next({
-          status: 'authenticated',
-          user: { uid: 'anon', isAnonymous: true, providerData: [] } as never,
+        service.expectEmailSignUp({
+          ...signUpRequest,
+          email: 'Pat@Example.Test ',
         });
-        await vi.advanceTimersByTimeAsync(100);
-        service.expectEmailSignUp(signUpRequest);
-        watchers[0].next(persisted('anon'));
 
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
 
-        expect(initRequests()).toEqual([signUpRequest]);
+        expect(initRequests()).toEqual([]);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it('does not give the request to an account with another email', async () => {
+    it('does not hold or take over an account with another email', async () => {
       vi.useFakeTimers();
       try {
         service.expectEmailSignUp(signUpRequest);
@@ -1484,13 +1484,14 @@ describe('SneatUserService', () => {
       }
     });
 
-    it('sends the minimal request once the form withdrew its own', async () => {
+    it('gives its request only to the account it reported, not to another with its email', async () => {
       vi.useFakeTimers();
       try {
-        const withdraw = service.expectEmailSignUp(signUpRequest);
-        withdraw();
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
 
-        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        (await signIn('recreated-uid', 'pat@example.test')).next(
+          missing('recreated-uid'),
+        );
 
         expect(initRequests()).toEqual([minimalRequestFor('pat@example.test')]);
       } finally {
@@ -1498,19 +1499,122 @@ describe('SneatUserService', () => {
       }
     });
 
-    it("a stale withdrawal does not drop a newer sign-up's request", async () => {
+    it('sends the minimal request once the sign-up withdraws', async () => {
       vi.useFakeTimers();
       try {
-        const withdrawFirst = service.expectEmailSignUp({
-          ...signUpRequest,
-          email: 'first@example.test',
-        });
-        service.expectEmailSignUp(signUpRequest);
-        withdrawFirst();
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+
+        signUp.withdraw();
+
+        expect(initRequests()).toEqual([minimalRequestFor('pat@example.test')]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the request when a withdrawal comes after the account was reported', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        signUp.accountCreated('new-uid');
+        signUp.withdraw();
 
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
 
         expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a second, failed sign-up with the same email does not drop the first one's request", async () => {
+      vi.useFakeTimers();
+      try {
+        const first = service.expectEmailSignUp(signUpRequest);
+        const second = service.expectEmailSignUp({
+          ...signUpRequest,
+          names: { firstName: 'Second', lastName: 'Try' },
+        });
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+
+        second.withdraw();
+        expect(initRequests()).toEqual([]);
+        first.accountCreated('new-uid');
+
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the request while the previous (anonymous) identity is still signed in', async () => {
+      vi.useFakeTimers();
+      try {
+        authStateSubject.next({
+          status: 'authenticated',
+          user: { uid: 'anon', isAnonymous: true, providerData: [] } as never,
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        watchers[0].next(persisted('anon'));
+
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        signUp.accountCreated('new-uid');
+
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops a held init with its listener: Retry initializes with the full request', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        watcher.error(new Error('listen failed'));
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+
+        signUp.accountCreated('new-uid');
+        expect(initRequests()).toEqual([]);
+
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(missing('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends nothing for a held init once the record is ready', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        watcher.next(persisted('new-uid'));
+
+        signUp.accountCreated('new-uid');
+
+        expect(initRequests()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends nothing for a held init of an account that was replaced', async () => {
+      vi.useFakeTimers();
+      try {
+        const signUp = service.expectEmailSignUp(signUpRequest);
+        (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
+        await signIn('other-uid', 'other@example.test');
+
+        signUp.accountCreated('new-uid');
+
+        expect(initRequests()).toEqual([]);
       } finally {
         vi.useRealTimers();
       }
@@ -1525,7 +1629,7 @@ describe('SneatUserService', () => {
             update({ get: async () => missing('new-uid') } as never)) as never)
           .mockImplementationOnce((async (_db, update) =>
             update({ get: async () => persisted('new-uid') } as never)) as never);
-        service.expectEmailSignUp(signUpRequest);
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
         await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
         expect(states.at(-1)?.userRecordStatus).toBe('failed');
@@ -1549,7 +1653,7 @@ describe('SneatUserService', () => {
         userRecordServiceMock.initUserRecord
           .mockReturnValueOnce(throwError(() => new Error('init failed')))
           .mockReturnValueOnce(of({ id: 'new-uid' }));
-        service.expectEmailSignUp(signUpRequest);
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
         expect(states.at(-1)?.userRecordStatus).toBe('failed');
 
@@ -1566,7 +1670,7 @@ describe('SneatUserService', () => {
     it('forgets the request once the record is ready', async () => {
       vi.useFakeTimers();
       try {
-        service.expectEmailSignUp(signUpRequest);
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
         const watcher = await signIn('new-uid', 'pat@example.test');
         watcher.next(missing('new-uid'));
         watcher.next(persisted('new-uid'));
@@ -1587,7 +1691,7 @@ describe('SneatUserService', () => {
     it('forgets the request when its account signs out', async () => {
       vi.useFakeTimers();
       try {
-        service.expectEmailSignUp(signUpRequest);
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
 
         authStateSubject.next({ status: 'notAuthenticated' } as never);
@@ -1605,7 +1709,7 @@ describe('SneatUserService', () => {
     it('forgets the request when another account replaces its account', async () => {
       vi.useFakeTimers();
       try {
-        service.expectEmailSignUp(signUpRequest);
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
         (await signIn('new-uid', 'pat@example.test')).next(missing('new-uid'));
 
         (await signIn('other-uid', 'other@example.test')).next(

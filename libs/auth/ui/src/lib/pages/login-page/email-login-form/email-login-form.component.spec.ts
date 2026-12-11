@@ -32,8 +32,10 @@ describe('EmailLoginFormComponent', () => {
   const logEvent = vi.fn();
   const toastCreate = vi.fn();
   const withdrawSignUp = vi.fn();
+  const accountCreated = vi.fn();
   const expectEmailSignUp = vi.fn();
   const post = vi.fn();
+  const setApiAuthToken = vi.fn();
   const postAsAnonymous = vi.fn();
 
   beforeEach(async () => {
@@ -44,7 +46,10 @@ describe('EmailLoginFormComponent', () => {
       new Response('', { status: 404 }),
     );
     firebaseAuthMocks.sendEmailVerification.mockResolvedValue(undefined);
-    expectEmailSignUp.mockReturnValue(withdrawSignUp);
+    expectEmailSignUp.mockReturnValue({
+      accountCreated,
+      withdraw: withdrawSignUp,
+    });
     postAsAnonymous.mockReturnValue(of(undefined));
     await TestBed.configureTestingModule({
       imports: [EmailLoginFormComponent],
@@ -72,7 +77,7 @@ describe('EmailLoginFormComponent', () => {
           useValue: {
             post,
             postAsAnonymous,
-            setApiAuthToken: vi.fn(),
+            setApiAuthToken,
           },
         },
         {
@@ -663,7 +668,7 @@ describe('EmailLoginFormComponent', () => {
 
       it('creates a new account and leaves its one init_user_record to SneatUserService', async () => {
         const getIdToken = vi.fn().mockResolvedValue('id-token');
-        const credential = { user: { getIdToken } };
+        const credential = { user: { uid: 'new-uid', getIdToken } };
         firebaseAuthMocks.createUserWithEmailAndPassword.mockResolvedValue(
           credential,
         );
@@ -696,6 +701,12 @@ describe('EmailLoginFormComponent', () => {
         );
         expect(post).not.toHaveBeenCalled();
         expect(withdrawSignUp).not.toHaveBeenCalled();
+        // The account is reported once the API can authenticate as it.
+        expect(setApiAuthToken).toHaveBeenCalledWith('id-token');
+        expect(accountCreated).toHaveBeenCalledExactlyOnceWith('new-uid');
+        expect(setApiAuthToken.mock.invocationCallOrder[0]).toBeLessThan(
+          accountCreated.mock.invocationCallOrder[0],
+        );
         expect(loggedIn).toHaveBeenCalledWith(credential);
         expect(selectedMode(component)).toBe('up');
         expect(el().querySelector('.existing-account-hint')).toBeNull();
@@ -728,6 +739,7 @@ describe('EmailLoginFormComponent', () => {
           expect(toastCreate).not.toHaveBeenCalled();
           expect(alertSpy).not.toHaveBeenCalled();
           expect(withdrawSignUp).toHaveBeenCalledOnce();
+          expect(accountCreated).not.toHaveBeenCalled();
           expect(post).not.toHaveBeenCalled();
           expect(localStorage.getItem('emailForSignIn')).toBe(
             'person@example.test',
@@ -779,6 +791,32 @@ describe('EmailLoginFormComponent', () => {
         component.signChanged();
         fixture.detectChanges();
         expect(el().querySelector('.existing-account-hint')).toBeNull();
+      });
+
+      it('still reports the account to SneatUserService when its token cannot be read', async () => {
+        const failure = Object.assign(new Error('offline'), {
+          code: 'auth/network-request-failed',
+        });
+        const credential = {
+          user: { uid: 'new-uid', getIdToken: vi.fn().mockRejectedValue(failure) },
+        };
+        firebaseAuthMocks.createUserWithEmailAndPassword.mockResolvedValue(
+          credential,
+        );
+        const component = openSignUp();
+        const loggedIn = vi.fn();
+        component.loggedIn.subscribe(loggedIn);
+
+        actionButton('Sign up').click();
+        await settle();
+
+        expect(accountCreated).toHaveBeenCalledExactlyOnceWith('new-uid');
+        expect(withdrawSignUp).not.toHaveBeenCalled();
+        expect(loggedIn).not.toHaveBeenCalled();
+        expect(logEvent).toHaveBeenCalledWith(
+          'FirebaseGetIdTokenFailed',
+          undefined,
+        );
       });
 
       it('still reports other sign-up failures as errors', async () => {

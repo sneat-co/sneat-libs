@@ -77,6 +77,7 @@ describe('email sign-up initializes the user record once', () => {
   let authState$: Subject<ISneatAuthState>;
   let watchers: Watcher[];
   let post: ReturnType<typeof vi.fn>;
+  let setApiAuthToken: ReturnType<typeof vi.fn>;
   let states: ISneatUserState[];
 
   beforeEach(async () => {
@@ -98,6 +99,7 @@ describe('email sign-up initializes the user record once', () => {
     firebaseAuthMocks.sendEmailVerification.mockResolvedValue(undefined);
     authState$ = new Subject<ISneatAuthState>();
     post = vi.fn(() => of({ id: uid }));
+    setApiAuthToken = vi.fn();
 
     await TestBed.configureTestingModule({
       imports: [EmailLoginFormComponent],
@@ -123,7 +125,7 @@ describe('email sign-up initializes the user record once', () => {
           useValue: {
             post,
             postAsAnonymous: vi.fn(),
-            setApiAuthToken: vi.fn(),
+            setApiAuthToken,
           },
         },
         { provide: Firestore, useValue: { type: 'firestore' } },
@@ -174,10 +176,20 @@ describe('email sign-up initializes the user record once', () => {
   }
 
   const credential = {
-    user: { getIdToken: () => Promise.resolve('id-token') },
+    user: { uid, getIdToken: () => Promise.resolve('id-token') },
   };
   const initPosts = () =>
     post.mock.calls.filter(([path]) => path === 'users/init_user_record');
+
+  /** One POST, with the typed names and Space, sent once the API has the
+   * new account's token (on the login route only the form provides it). */
+  function expectOneFullInitAfterToken(): void {
+    expect(initPosts()).toEqual([['users/init_user_record', expectedRequest]]);
+    expect(setApiAuthToken).toHaveBeenCalledWith('id-token');
+    expect(setApiAuthToken.mock.invocationCallOrder[0]).toBeLessThan(
+      post.mock.invocationCallOrder[0],
+    );
+  }
 
   it('when the listener sees the record missing after the form resumes', async () => {
     firebaseAuthMocks.createUserWithEmailAndPassword.mockImplementation(
@@ -196,7 +208,7 @@ describe('email sign-up initializes the user record once', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(loggedIn).toHaveBeenCalledWith(credential);
-    expect(initPosts()).toEqual([['users/init_user_record', expectedRequest]]);
+    expectOneFullInitAfterToken();
   });
 
   it('when the listener sees the record missing before the form resumes', async () => {
@@ -205,6 +217,8 @@ describe('email sign-up initializes the user record once', () => {
         signInNewUser();
         await vi.advanceTimersByTimeAsync(100);
         watchers[0].next(missing);
+        // Held: no request before the form reports the account.
+        expect(post).not.toHaveBeenCalled();
         return credential;
       },
     );
@@ -213,7 +227,7 @@ describe('email sign-up initializes the user record once', () => {
     await form.signUp();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(initPosts()).toEqual([['users/init_user_record', expectedRequest]]);
+    expectOneFullInitAfterToken();
   });
 
   it('and becomes ready once the listener delivers the record', async () => {
