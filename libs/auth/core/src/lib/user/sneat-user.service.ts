@@ -82,8 +82,10 @@ export interface IEmailSignUpAttempt {
 interface IEmailSignUp {
   readonly request: IEmailSignUpInitRequest;
   uid?: string;
-  /** This service has sent the request for its account. */
+  /** This service has sent the request for its account, and not cancelled it. */
   sent?: boolean;
+  /** A send of the request is in flight. */
+  inFlight?: boolean;
 }
 
 const sameEmail = (a?: string | null, b?: string | null): boolean =>
@@ -117,6 +119,8 @@ export class SneatUserService {
     accountGeneration: number;
     watchGeneration: number;
     subscription?: Subscription;
+    /** The email sign-up whose request this init carries, if any. */
+    signUp?: IEmailSignUp;
   };
   private initAcknowledged?: { uid: string; accountGeneration: number };
   private readinessTimer?: ReturnType<typeof setTimeout>;
@@ -167,6 +171,9 @@ export class SneatUserService {
    * in-flight init_user_record (Retry and identity changes start their own).
    */
   private unsubscribeFromUserDoc() {
+    // The listener's sends are cancelled below, possibly before they reached
+    // the server: keep their requests to send again.
+    for (const signUp of this.emailSignUps) this.cancelledSend(signUp);
     this.clearReadinessTimer();
     this.directlyReadRecord = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
@@ -271,20 +278,43 @@ export class SneatUserService {
   private onUserRecordReady(uid: string): void {
     for (const signUp of this.emailSignUps) {
       if (signUp.uid !== uid) continue;
-      this.emailSignUps.delete(signUp);
-      if (!signUp.sent) {
-        signUp.sent = true;
-        this.readyRecordSends.add(
-          this.userRecordService.initUserRecord(signUp.request).subscribe({
-            error: (error) =>
-              this.errorLogger.logError(
-                error,
-                'Failed to initialize user record',
-              ),
-          }),
-        );
+      if (signUp.sent) {
+        // Forgotten once no send of it can still be cancelled.
+        if (!signUp.inFlight) this.emailSignUps.delete(signUp);
+        continue;
       }
+      signUp.sent = true;
+      signUp.inFlight = true;
+      this.readyRecordSends.add(
+        this.userRecordService.initUserRecord(signUp.request).subscribe({
+          next: () => this.finishedSend(signUp),
+          error: (error) => {
+            this.finishedSend(signUp);
+            this.errorLogger.logError(error, 'Failed to initialize user record');
+          },
+        }),
+      );
     }
+  }
+
+  /**
+   * A send of the sign-up's request was answered: forget it once ready. (Its
+   * callbacks run only for the current account: identity changes cancel it.)
+   */
+  private finishedSend(signUp: IEmailSignUp): void {
+    signUp.inFlight = false;
+    if (this.userState$.value.userRecordStatus === 'ready')
+      this.emailSignUps.delete(signUp);
+  }
+
+  /**
+   * A send of the sign-up's request was cancelled, or the init carrying it
+   * failed: it is unsent again, so a ready record gets it and Retry resends it.
+   */
+  private cancelledSend(signUp: IEmailSignUp | undefined): void {
+    if (!signUp?.inFlight) return;
+    signUp.inFlight = false;
+    signUp.sent = false;
   }
 
   /**
@@ -670,11 +700,15 @@ export class SneatUserService {
     }
     this.clearDeferredInit();
     const { request, signUp } = planned;
-    if (signUp) signUp.sent = true;
+    if (signUp) {
+      signUp.sent = true;
+      signUp.inFlight = true;
+    }
     const operation: NonNullable<SneatUserService['activeInit']> = {
       uid,
       accountGeneration,
       watchGeneration,
+      signUp,
     };
     this.activeInit = operation;
     // Bound the request itself, not only the wait after its acknowledgement:
@@ -686,6 +720,7 @@ export class SneatUserService {
     const subscription = this.userRecordService.initUserRecord(request).subscribe({
       next: () => {
         if (this.activeInit === operation) this.activeInit = undefined;
+        if (signUp) this.finishedSend(signUp);
         if (
           this.watchGeneration !== watchGeneration ||
           !this.isCurrentAuthIdentity(uid, authUser, accountGeneration) ||
@@ -701,6 +736,7 @@ export class SneatUserService {
       },
       error: (error) => {
         if (this.activeInit === operation) this.activeInit = undefined;
+        this.cancelledSend(signUp);
         // Only this init's dispatch bound can be armed while it is subscribed.
         this.clearReadinessTimer();
         if (
@@ -740,7 +776,10 @@ export class SneatUserService {
     // own is in flight, acknowledged or failed, and re-arms only when free.
     this.readinessTimer = setTimeout(() => {
       this.readinessTimer = undefined;
-      // activeInit is retired with the listener, by Retry or sign-out.
+      // Retired now, not with the listener: a snapshot reporting the record
+      // missing again (after ready) must start a new init, not wait on this.
+      this.activeInit = undefined;
+      this.cancelledSend(operation.signUp);
       operation.subscription?.unsubscribe();
       this.setUserRecordStatus(
         operation.uid,

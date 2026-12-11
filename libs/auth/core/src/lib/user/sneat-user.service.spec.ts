@@ -860,6 +860,23 @@ describe('SneatUserService', () => {
         }
       });
 
+      it('after a timeout, ready then missing starts a new init rather than waiting on the cancelled one', async () => {
+        vi.useFakeTimers();
+        try {
+          const { watchers, replies, states } = await signInWithInitInFlight();
+          await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+          expect(states.at(-1)?.userRecordStatus).toBe('failed');
+
+          watchers[0].next(persisted('Other tab'));
+          watchers[0].next(missing);
+          expect(replies).toHaveLength(2);
+          expect(replies[1].observed).toBe(true);
+          expect(states.at(-1)?.userRecordStatus).toBe('loading');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it('a repeated missing snapshot does not move the deadline', async () => {
         vi.useFakeTimers();
         try {
@@ -2103,6 +2120,163 @@ describe('SneatUserService', () => {
         await signIn('other-uid', 'other@example.test');
 
         expect(reply.observed).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a ready-record send's request when the listener's error cancels it, and sends it again on Retry", async () => {
+      vi.useFakeTimers();
+      try {
+        const reply = new Subject<{ id: string }>();
+        userRecordServiceMock.initUserRecord
+          .mockReturnValueOnce(reply)
+          .mockReturnValueOnce(of({ id: 'new-uid' }));
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        (await signIn('new-uid', 'pat@example.test')).next(persisted('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+
+        watchers[0].error(new Error('listen failed'));
+        expect(reply.observed).toBe(false);
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(persisted('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest, signUpRequest]);
+        // Answered: forgotten, so a later snapshot sends nothing.
+        watchers[1].next(persisted('new-uid'));
+        expect(initRequests()).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps an init's request when ready arrives before its reply and the listener's error cancels it", async () => {
+      vi.useFakeTimers();
+      try {
+        const reply = new Subject<{ id: string }>();
+        userRecordServiceMock.initUserRecord
+          .mockReturnValueOnce(reply)
+          .mockReturnValueOnce(of({ id: 'new-uid' }));
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        watcher.next(persisted('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+
+        watcher.error(new Error('listen failed'));
+        expect(reply.observed).toBe(false);
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(persisted('new-uid'));
+
+        expect(initRequests()).toEqual([signUpRequest, signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('forgets an init\'s request when its reply comes after the record is ready', async () => {
+      vi.useFakeTimers();
+      try {
+        const reply = new Subject<{ id: string }>();
+        userRecordServiceMock.initUserRecord.mockReturnValueOnce(reply);
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        watcher.next(persisted('new-uid'));
+        reply.next({ id: 'new-uid' });
+
+        // Deleted and recreated: the minimal request, not the sign-up's again.
+        watcher.next(missing('new-uid'));
+        expect(initRequests()).toEqual([
+          signUpRequest,
+          minimalRequestFor('pat@example.test'),
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("sends a failed init's request when the record turns out ready", async () => {
+      vi.useFakeTimers();
+      try {
+        userRecordServiceMock.initUserRecord
+          .mockReturnValueOnce(throwError(() => new Error('init failed')))
+          .mockReturnValueOnce(of({ id: 'new-uid' }));
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+
+        watcher.next(persisted('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest, signUpRequest]);
+        watcher.next(persisted('new-uid'));
+        expect(initRequests()).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not resend an acknowledged init's request after the listener's error and Retry", async () => {
+      vi.useFakeTimers();
+      try {
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+
+        watcher.error(new Error('listen failed'));
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(persisted('new-uid'));
+
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("forgets a ready-record send's request when it fails, as the form's own POST did", async () => {
+      vi.useFakeTimers();
+      try {
+        userRecordServiceMock.initUserRecord.mockReturnValueOnce(
+          throwError(() => new Error('init failed')),
+        );
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        (await signIn('new-uid', 'pat@example.test')).next(persisted('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest]);
+        expect(errorLogger().logError).toHaveBeenCalledWith(
+          expect.any(Error),
+          'Failed to initialize user record',
+        );
+
+        watchers[0].error(new Error('listen failed'));
+        service.retryUserRecordInitialization();
+        await vi.advanceTimersByTimeAsync(100);
+        watchers[1].next(persisted('new-uid'));
+
+        expect(initRequests()).toEqual([signUpRequest]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("sends a timed-out init's request when the record turns out ready", async () => {
+      vi.useFakeTimers();
+      try {
+        userRecordServiceMock.initUserRecord
+          .mockReturnValueOnce(new Subject())
+          .mockReturnValueOnce(of({ id: 'new-uid' }));
+        service.expectEmailSignUp(signUpRequest).accountCreated('new-uid');
+        const watcher = await signIn('new-uid', 'pat@example.test');
+        watcher.next(missing('new-uid'));
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(states.at(-1)?.userRecordStatus).toBe('failed');
+
+        watcher.next(persisted('new-uid'));
+        expect(initRequests()).toEqual([signUpRequest, signUpRequest]);
       } finally {
         vi.useRealTimers();
       }
