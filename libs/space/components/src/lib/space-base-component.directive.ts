@@ -90,7 +90,7 @@ export abstract class SpaceBaseComponent
    * real change, so this stream needs no distinctUntilChanged().
    */
   protected readonly spaceIDSwitched$: Observable<string | undefined> =
-    this.spaceIDChanged.asObservable();
+    this.spaceIDChanged.asObservable().pipe(this.takeUntilDestroyed());
 
   protected takeUntilSpaceIdChanged<T>(): MonoTypeOperatorFunction<T> {
     return takeUntil(this.spaceIDSwitched$);
@@ -201,7 +201,12 @@ export abstract class SpaceBaseComponent
       this.$spaceDbo.set(undefined);
       this.spaceDboChanged.next(undefined);
       if (spaceID && this.isBrowser) {
-        setTimeout(() => this.subscribeForSpaceChanges(spaceID), 1);
+        setTimeout(() => {
+          // The space may have switched (or cleared) within the delay.
+          if (this.$spaceID() === spaceID) {
+            this.subscribeForSpaceChanges(spaceID);
+          }
+        }, 1);
       }
     });
 
@@ -334,7 +339,7 @@ export abstract class SpaceBaseComponent
       .watchSpace(spaceID)
       .pipe(
         this.takeUntilDestroyed(),
-        takeUntil(this.spaceIDSwitched$),
+        this.takeUntilSpaceIdChanged(),
         map((space) => {
           return {
             ...space,

@@ -98,6 +98,8 @@ class TestSpaceModuleComponent extends SpaceModuleBaseComponent<
 
 describe('SpaceBaseComponent per-space watches (sneat-libs#226)', () => {
   beforeEach(() => {
+    // The space record watch starts in a 1 ms timeout; keep it inside the test.
+    vi.useFakeTimers();
     watches.clear();
     TestBed.configureTestingModule({
       providers: [
@@ -131,7 +133,10 @@ describe('SpaceBaseComponent per-space watches (sneat-libs#226)', () => {
     });
   });
 
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  });
 
   it('keeps a takeUntilSpaceIdChanged() watch open until the space changes', () => {
     const f = TestBed.createComponent(TestSpaceComponent);
@@ -150,7 +155,6 @@ describe('SpaceBaseComponent per-space watches (sneat-libs#226)', () => {
   });
 
   it("keeps the space record watch open and applies the space's dbo", () => {
-    vi.useFakeTimers();
     const f = TestBed.createComponent(TestSpaceComponent);
     const c = f.componentInstance;
     f.detectChanges(); // ngOnInit first: it reads the (empty) route params
@@ -173,6 +177,24 @@ describe('SpaceBaseComponent per-space watches (sneat-libs#226)', () => {
       dbo: { title: 'Stale' } as never,
     });
     expect(c.spaceDbo?.title).not.toBe('Stale');
+    spaceWatch('s2').next({
+      id: 's2',
+      type: 'company',
+      dbo: { title: 'Rocket' } as never,
+    });
+    expect(c.spaceDbo?.title).toBe('Rocket');
+  });
+
+  it('keeps a live watch open when the same space is set again', () => {
+    const f = TestBed.createComponent(TestSpaceComponent);
+    const c = f.componentInstance;
+    f.detectChanges();
+    c.setSpace({ id: 's1', type: 'company' });
+    f.detectChanges();
+    c.setSpace({ id: 's1', type: 'team' }); // same ID, e.g. a type update
+    f.detectChanges();
+    c.items['s1'].next('a');
+    expect(c.received).toEqual(['s1:a']);
   });
 
   it("keeps SpaceModuleBaseComponent's module record watch open", () => {

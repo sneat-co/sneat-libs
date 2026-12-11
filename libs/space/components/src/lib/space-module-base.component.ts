@@ -1,5 +1,4 @@
 import { BehaviorSubject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
 import { SpaceBaseComponent } from './space-base-component.directive';
 import { SpaceModuleService } from '@sneat/space-services';
 
@@ -19,7 +18,7 @@ export abstract class SpaceModuleBaseComponent<
     super.onSpaceIdChanged();
     this.spaceModuleService
       .watchSpaceModuleRecord(this.space.id)
-      .pipe(takeUntil(this.spaceIDSwitched$))
+      .pipe(this.takeUntilSpaceIdChanged())
       .subscribe({
         next: (o) => {
           this.spaceModuleDbo$.next(o.dbo);
