@@ -30,9 +30,8 @@ import {
 } from '@ionic/angular';
 import { SneatApiService } from '@sneat/api';
 import {
-  IInitUserRecordRequest,
   SneatAuthStateService,
-  UserRecordService,
+  SneatUserService,
 } from '@sneat/auth-core';
 import { createSetFocusToInput } from '@sneat/ui';
 import {
@@ -93,7 +92,7 @@ export class EmailLoginFormComponent implements OnInit {
   private readonly afAuth = inject(SNEAT_FIREBASE_AUTH);
   private readonly randomIdService = inject(RandomIdService);
   private readonly sneatApiService = inject(SneatApiService);
-  private readonly userRecordService = inject(UserRecordService);
+  private readonly sneatUserService = inject(SneatUserService);
   private readonly authStateService = inject(SneatAuthStateService, {
     optional: true,
   });
@@ -190,49 +189,33 @@ export class EmailLoginFormComponent implements OnInit {
     const password = this.randomIdService.newRandomId({ len: 9 });
 
     this.setSigningWith('email');
+    // SneatUserService initializes the new account's record, once, with this
+    // request (and resends it on Retry). Hand it over before the account
+    // exists: Firebase announces the new user before account creation
+    // resolves, and the service holds that init until accountCreated().
+    const signUp = this.sneatUserService.expectEmailSignUp({
+      authProvider: 'password',
+      email,
+      ianaTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      names: { firstName, lastName },
+      space: this.appInfo.requiredSpaceType
+        ? {
+            type: this.appInfo.requiredSpaceType,
+            title: spaceTitle,
+          }
+        : undefined,
+    });
+    let userCredential: UserCredential;
     try {
       // const auth = getAuth(getApp());
       const auth = this.getFirebaseAuth();
-      const userCredential = await createUserWithEmailAndPassword(
+      userCredential = await createUserWithEmailAndPassword(
         auth,
         email,
         password,
       );
-      this.sendVerificationEmail(userCredential);
-      userCredential.user
-        ?.getIdToken()
-        .then((token) => {
-          this.sneatApiService.setApiAuthToken(token);
-          const request: IInitUserRecordRequest = {
-            authProvider: 'password',
-            email,
-            ianaTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            names: { firstName, lastName },
-            space: this.appInfo.requiredSpaceType
-              ? {
-                  type: this.appInfo.requiredSpaceType,
-                  title: spaceTitle,
-                }
-              : undefined,
-          };
-          this.userRecordService.initUserRecord(request).subscribe({
-            next: () => this.onLoggedIn(userCredential),
-            error: (err) => {
-              this.analyticsService.logEvent('FailedToSetUserTitle');
-              this.errorLogger.logError(err, 'Failed to set user title', {
-                feedback: false,
-              });
-              this.onLoggedIn(userCredential);
-            },
-          });
-        })
-        .catch(
-          this.errorHandler(
-            'Failed to get Firebase ID token',
-            'FirebaseGetIdTokenFailed',
-          ),
-        );
     } catch (e) {
+      signUp.withdraw();
       if ((e as FirebaseError).code === 'auth/email-already-in-use') {
         this.switchToSignInForExistingAccount();
         return;
@@ -242,7 +225,37 @@ export class EmailLoginFormComponent implements OnInit {
         'Failed to sign up with email',
         'FailedToSignUpWithEmail',
       );
+      return;
     }
+    const { user } = userCredential;
+    this.sendVerificationEmail(userCredential);
+    let token: string;
+    try {
+      token = await user.getIdToken();
+    } catch (e) {
+      // Without this account's token the service must not send its request:
+      // it initializes the account as any other, without the sign-up data.
+      signUp.withdraw();
+      this.handleError(
+        e,
+        'Failed to get Firebase ID token',
+        'FirebaseGetIdTokenFailed',
+      );
+      return;
+    }
+    if (this.afAuth.currentUser?.uid !== user.uid) {
+      // Another account signed in meanwhile: its API requests must not carry
+      // this account's token, and it is not this form's sign-in.
+      signUp.withdraw();
+      this.setSigningWith(undefined);
+      return;
+    }
+    // On the public login route no API auth adapter may be running yet: set
+    // the new account's token before the service initializes its record.
+    // Tagged with its uid, so the service drops it once that account is gone.
+    this.sneatApiService.setApiAuthToken(token, user.uid);
+    signUp.accountCreated(user.uid);
+    this.onLoggedIn(userCredential);
   }
 
   public keyupEnter(): void {

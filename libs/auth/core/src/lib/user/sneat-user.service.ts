@@ -32,7 +32,7 @@ import {
 } from '../sneat-auth-state-service';
 import { BehaviorSubject, Observable, ReplaySubject, Subscription } from 'rxjs';
 import { initUserRecordRequestFromAuthUser } from './init-user-record-request';
-import { UserRecordService } from './user-record.service';
+import { IInitUserRecordRequest, UserRecordService } from './user-record.service';
 
 export interface ISneatUserState extends ISneatAuthState {
   record?: IUserRecord | null; // undefined => not loaded yet, null = does not exists
@@ -44,7 +44,9 @@ const UsersCollection = 'users';
 
 /**
  * How long to wait, after init_user_record succeeded, for the user-record
- * listener to deliver the persisted record before reading it directly.
+ * listener to deliver the persisted record before reading it directly; also
+ * how long init_user_record itself may go unanswered before the record is
+ * reported failed, so Retry appears.
  *
  * The listener normally delivers within milliseconds of the API reply. The
  * Firestore emulator can deliver a just-created doc after it already reported
@@ -60,6 +62,39 @@ export const userRecordReadinessTimeoutMs = 5000;
  * and the listener stays subscribed meanwhile.
  */
 export const userRecordDirectReadAttempts = 3;
+
+/** An email sign-up's init_user_record request: the email names the account. */
+export interface IEmailSignUpInitRequest extends IInitUserRecordRequest {
+  readonly email: string;
+}
+
+/** One email sign-up attempt, as SneatUserService.expectEmailSignUp returns it. */
+export interface IEmailSignUpAttempt {
+  /**
+   * The account exists and API requests can authenticate as it (the caller set
+   * its token, if it has to): its record is initialized with the request.
+   */
+  accountCreated(uid: string): void;
+  /** Creating the account, or reading its token, failed: forget the request. */
+  withdraw(): void;
+}
+
+interface IEmailSignUp {
+  readonly request: IEmailSignUpInitRequest;
+  uid?: string;
+  /** This service has sent the request for its account, and not cancelled it. */
+  sent?: boolean;
+  /** A send of the request is in flight. */
+  inFlight?: boolean;
+  /**
+   * The last send onUserRecordReady made of the request; an init takes over
+   * from it (cancels it). Once answered or cancelled it is closed: harmless.
+   */
+  readySend?: Subscription;
+}
+
+const sameEmail = (a?: string | null, b?: string | null): boolean =>
+  !!a?.trim() && a.trim().toLowerCase() === b?.trim().toLowerCase();
 
 @Injectable({ providedIn: 'root' }) // TODO: lazy loading
 export class SneatUserService {
@@ -89,6 +124,8 @@ export class SneatUserService {
     accountGeneration: number;
     watchGeneration: number;
     subscription?: Subscription;
+    /** The email sign-up whose request this init carries, if any. */
+    signUp?: IEmailSignUp;
   };
   private initAcknowledged?: { uid: string; accountGeneration: number };
   private readinessTimer?: ReturnType<typeof setTimeout>;
@@ -97,6 +134,29 @@ export class SneatUserService {
    * delivered; cleared with that listener or when it delivers the record.
    */
   private directlyReadRecord?: { uid: string; accountGeneration: number };
+  /**
+   * Email sign-ups and their full init_user_record requests (names, Space).
+   * Until its account exists, an attempt only defers the init of an account
+   * with its email; then it is bound to that uid, and the service's own init,
+   * and Retry, send its request in place of the minimal one derived from the
+   * auth user, until the record is ready or the account is signed out.
+   */
+  private readonly emailSignUps = new Set<IEmailSignUp>();
+  /**
+   * Sign-up requests sent for a record that already existed; scoped to the
+   * current listener like activeInit, so an identity change cancels one still
+   * waiting for a token rather than let it go out under the next account's.
+   */
+  private readyRecordSends = new Subscription();
+  /**
+   * The current listener's init, held for an email sign-up that has not yet
+   * reported its account; retired with the listener. Its timer bounds the
+   * hold by userRecordReadinessTimeoutMs.
+   */
+  private deferredInit?: {
+    authUser: ISneatAuthUser;
+    timer: ReturnType<typeof setTimeout>;
+  };
   private readonly firestore: AngularFirestore;
 
   private readonly userChanged$ = new ReplaySubject<string | undefined>(1);
@@ -116,9 +176,15 @@ export class SneatUserService {
    * in-flight init_user_record (Retry and identity changes start their own).
    */
   private unsubscribeFromUserDoc() {
+    // The listener's sends are cancelled below, possibly before they reached
+    // the server: keep their requests to send again.
+    for (const signUp of this.emailSignUps) this.cancelledSend(signUp);
     this.clearReadinessTimer();
     this.directlyReadRecord = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
+    this.clearDeferredInit();
+    this.readyRecordSends.unsubscribe();
+    this.readyRecordSends = new Subscription();
     this.activeInit?.subscription?.unsubscribe();
     this.activeInit = undefined;
     clearTimeout(this.watchTimer);
@@ -146,6 +212,7 @@ export class SneatUserService {
     // and listener with it, so none fires into a destroyed injector.
     inject(DestroyRef).onDestroy(() => {
       authStateSubscription.unsubscribe();
+      this.emailSignUps.clear();
       this.accountGeneration++;
       this.unsubscribeFromUserDoc();
     });
@@ -161,6 +228,164 @@ export class SneatUserService {
 
   public setUserCountry(countryID: string): Observable<void> {
     return this.sneatApiService.post('users/set_user_country', { countryID });
+  }
+
+  /**
+   * Starts an email sign-up whose account is about to be created, so that
+   * account is initialized once, by this service, with the names and Space the
+   * user typed, and Retry sends them again.
+   *
+   * Call it before creating the account: Firebase announces the new user
+   * before account creation resolves, and until the attempt reports its
+   * account (accountCreated) or failure (withdraw), the service defers the
+   * init of an account with this email rather than send a minimal request,
+   * or one the API cannot authenticate yet.
+   */
+  public expectEmailSignUp(
+    request: IEmailSignUpInitRequest,
+  ): IEmailSignUpAttempt {
+    const signUp: IEmailSignUp = { request };
+    this.emailSignUps.add(signUp);
+    return {
+      accountCreated: (uid: string) => {
+        if (!uid || signUp.uid || !this.emailSignUps.has(signUp)) return;
+        signUp.uid = uid;
+        if (
+          uid === this.uid &&
+          this.userState$.value.userRecordStatus === 'ready'
+        ) {
+          // Initialized already (e.g. by another tab): still apply this
+          // sign-up's names and Space, once.
+          this.onUserRecordReady(uid);
+        }
+        this.resumeDeferredInit();
+      },
+      withdraw: () => {
+        if (signUp.uid || !this.emailSignUps.delete(signUp)) return;
+        this.resumeDeferredInit();
+      },
+    };
+  }
+
+  /** Drops sign-ups bound to an account other than `uid`. */
+  private retireEmailSignUpsUnlessFor(uid?: string): void {
+    for (const signUp of this.emailSignUps) {
+      if (signUp.uid && signUp.uid !== uid) this.emailSignUps.delete(signUp);
+    }
+  }
+
+  /**
+   * Forgets the sign-ups of `uid` once its record exists. One whose request
+   * was never sent (the record was initialized elsewhere, e.g. in another
+   * tab) still sends it, once: init_user_record also updates an existing
+   * record with the names and Space.
+   */
+  private onUserRecordReady(uid: string): void {
+    for (const signUp of this.emailSignUps) {
+      if (signUp.uid !== uid) continue;
+      if (signUp.sent) {
+        // Forgotten once no send of it can still be cancelled.
+        if (!signUp.inFlight) this.emailSignUps.delete(signUp);
+        continue;
+      }
+      signUp.sent = true;
+      signUp.inFlight = true;
+      // Answered, it was applied to the existing record (or failed, logged,
+      // as the form's own POST was): forget the request either way.
+      const answered = () => this.emailSignUps.delete(signUp);
+      const send = this.userRecordService.initUserRecord(signUp.request).subscribe({
+        next: answered,
+        error: (error) => {
+          answered();
+          this.errorLogger.logError(error, 'Failed to initialize user record');
+        },
+      });
+      signUp.readySend = send;
+      this.readyRecordSends.add(send);
+    }
+  }
+
+  /**
+   * An init carrying the sign-up's request was answered: forget it once ready.
+   * (Its callbacks run only for the current account: identity changes cancel it.)
+   */
+  private finishedSend(signUp: IEmailSignUp): void {
+    signUp.inFlight = false;
+    if (this.userState$.value.userRecordStatus === 'ready')
+      this.emailSignUps.delete(signUp);
+  }
+
+  /**
+   * A send of the sign-up's request was cancelled, or the init carrying it
+   * failed: it is unsent again, so a ready record gets it and Retry resends it.
+   */
+  private cancelledSend(signUp: IEmailSignUp | undefined): void {
+    if (!signUp?.inFlight) return;
+    signUp.inFlight = false;
+    signUp.sent = false;
+  }
+
+  /**
+   * The request to initialize `authUser` with: its own sign-up's, else the
+   * minimal one, or undefined while a sign-up with its email has not yet
+   * reported how account creation went.
+   */
+  private initUserRecordRequestFor(
+    authUser: ISneatAuthUser,
+  ): { request: IInitUserRecordRequest; signUp?: IEmailSignUp } | undefined {
+    let pending = false;
+    let ownSignUp: IEmailSignUp | undefined;
+    for (const signUp of this.emailSignUps) {
+      if (signUp.uid === authUser.uid) ownSignUp = signUp;
+      else if (
+        !signUp.uid &&
+        sameEmail(signUp.request.email, authUser.email)
+      )
+        pending = true;
+    }
+    if (ownSignUp) return { request: ownSignUp.request, signUp: ownSignUp };
+    return pending
+      ? undefined
+      : { request: initUserRecordRequestFromAuthUser(authUser) };
+  }
+
+  private holdInit(authUser: ISneatAuthUser): void {
+    if (this.deferredInit) return; // already held, and already bounded
+    const timer = setTimeout(() => {
+      // The sign-up has not reported its account (e.g. its token read hangs).
+      // Send nothing: before the report the API may not have this account's
+      // token. Fail, so the user gets Retry; the request is kept, and a Retry
+      // after the report sends it.
+      this.deferredInit = undefined;
+      this.setUserRecordStatus(
+        authUser.uid,
+        { status: 'authenticated', user: authUser },
+        'failed',
+      );
+      this.errorLogger.logError(
+        new Error('email sign-up did not report its account in time'),
+        'User record not initialized',
+      );
+    }, userRecordReadinessTimeoutMs);
+    this.deferredInit = { authUser, timer };
+  }
+
+  private clearDeferredInit(): void {
+    clearTimeout(this.deferredInit?.timer);
+    this.deferredInit = undefined;
+  }
+
+  private resumeDeferredInit(): void {
+    const deferred = this.deferredInit;
+    // During a same-UID token refresh the listener holds init as well; the
+    // refreshed auth state resumes it.
+    // A hold only exists while its record is loading: the record arriving,
+    // the deadline and the listener's end all clear it.
+    if (!deferred || this.pendingAuthState) return;
+    // Still held (e.g. another attempt withdrew): keep the hold's deadline.
+    if (!this.initUserRecordRequestFor(deferred.authUser)) return;
+    this.clearDeferredInit();
+    this.initUserRecordFromAuthUser(deferred.authUser);
   }
 
   /**
@@ -212,11 +437,13 @@ export class SneatUserService {
       if (deferredSnapshot) {
         this.userDocChanged(deferredSnapshot, authState, this.watchGeneration);
       }
+      this.resumeDeferredInit();
       return;
     }
     this.pendingAuthState = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
     this.unsubscribeFromUserDoc();
+    this.dropApiTokenUnlessFor(authUser?.uid);
     if (!authUser) {
       if (this.userState$.value?.record !== null) {
         this.userState$.next({ ...this.userState$.value });
@@ -224,6 +451,7 @@ export class SneatUserService {
       return;
     }
     const { uid } = authUser;
+    this.retireEmailSignUpsUnlessFor(uid);
     this.currentAuthState = authState;
     this.accountGeneration++;
     this.initAcknowledged = undefined;
@@ -351,6 +579,7 @@ export class SneatUserService {
     // previous account immediately, but do not assign this UID or start a
     // watcher until the auth service publishes the matching ready token.
     if (this.pendingUID !== uid || this.uid) {
+      this.retireEmailSignUpsUnlessFor(uid);
       this.accountGeneration++;
       this.initAcknowledged = undefined;
       this.pendingAuthState = undefined;
@@ -360,6 +589,7 @@ export class SneatUserService {
       this.currentAuthState = undefined;
       this.pendingUID = uid;
       this.unsubscribeFromUserDoc();
+      this.dropApiTokenUnlessFor(uid);
       if (hadCurrentUID) this.userChanged$.next(undefined);
     }
     this.userState$.next({
@@ -400,7 +630,9 @@ export class SneatUserService {
     const recordExists = userDocSnapshot.exists();
     if (recordExists) {
       this.clearReadinessTimer();
+      this.clearDeferredInit();
       this.directlyReadRecord = undefined;
+      if (authUser) this.onUserRecordReady(authUser.uid);
     } else if (
       authUser?.uid === this.directlyReadRecord?.uid &&
       this.accountGeneration === this.directlyReadRecord?.accountGeneration
@@ -463,18 +695,44 @@ export class SneatUserService {
       this.activeInit.accountGeneration === accountGeneration &&
       this.activeInit.watchGeneration === watchGeneration
     ) {
+      // Still unanswered, and the record is missing again after a snapshot
+      // reported it ready (which cleared the bound): bound the wait again.
+      if (!this.readinessTimer)
+        this.armInitDispatchTimer(this.activeInit, authUser);
       return;
+    }
+    const planned = this.initUserRecordRequestFor(authUser);
+    if (!planned) {
+      this.holdInit(authUser);
+      return;
+    }
+    this.clearDeferredInit();
+    const { request, signUp } = planned;
+    // One send per request at a time: an init (bounded, and retried) takes
+    // over from a ready-record send still unanswered when the record went
+    // missing again.
+    signUp?.readySend?.unsubscribe();
+    if (signUp) {
+      signUp.sent = true;
+      signUp.inFlight = true;
     }
     const operation: NonNullable<SneatUserService['activeInit']> = {
       uid,
       accountGeneration,
       watchGeneration,
+      signUp,
     };
     this.activeInit = operation;
-    const request = initUserRecordRequestFromAuthUser(authUser);
+    // Bound the request itself, not only the wait after its acknowledgement:
+    // an init_user_record that never answers would leave the account on
+    // "Preparing your account…" with no Retry. Armed before subscribing, so a
+    // synchronous reply clears it; the acknowledgement hands over to the
+    // readiness timer in the same slot, so the two never run at once.
+    this.armInitDispatchTimer(operation, authUser);
     const subscription = this.userRecordService.initUserRecord(request).subscribe({
       next: () => {
         if (this.activeInit === operation) this.activeInit = undefined;
+        if (signUp) this.finishedSend(signUp);
         if (
           this.watchGeneration !== watchGeneration ||
           !this.isCurrentAuthIdentity(uid, authUser, accountGeneration) ||
@@ -490,6 +748,9 @@ export class SneatUserService {
       },
       error: (error) => {
         if (this.activeInit === operation) this.activeInit = undefined;
+        this.cancelledSend(signUp);
+        // Only this init's dispatch bound can be armed while it is subscribed.
+        this.clearReadinessTimer();
         if (
           this.watchGeneration !== watchGeneration ||
           !this.isCurrentAuthIdentity(uid, authUser, accountGeneration) ||
@@ -507,6 +768,41 @@ export class SneatUserService {
     // A synchronous reply has already cleared activeInit; keep the handle
     // only while the request is still in flight.
     if (this.activeInit === operation) operation.subscription = subscription;
+  }
+
+  /**
+   * Fails an init_user_record still unanswered after
+   * userRecordReadinessTimeoutMs, so Retry appears. It shares
+   * armReadinessTimer's slot, and that is its scope: everything that ends the
+   * wait for this init clears the slot first (the listener's teardown, which
+   * every watchGeneration and accountGeneration change goes through; the
+   * acknowledgement, which re-arms it for the readiness wait; an error; a
+   * delivered record), so it fires only while the current listener's init is
+   * unanswered and the record is still loading.
+   */
+  private armInitDispatchTimer(
+    operation: NonNullable<SneatUserService['activeInit']>,
+    authUser: ISneatAuthUser,
+  ): void {
+    // The slot is free here: a listener dispatches only while no init of its
+    // own is in flight, acknowledged or failed, and re-arms only when free.
+    this.readinessTimer = setTimeout(() => {
+      this.readinessTimer = undefined;
+      // Retired now, not with the listener: a snapshot reporting the record
+      // missing again (after ready) must start a new init, not wait on this.
+      this.activeInit = undefined;
+      this.cancelledSend(operation.signUp);
+      operation.subscription?.unsubscribe();
+      this.setUserRecordStatus(
+        operation.uid,
+        { status: 'authenticated', user: authUser },
+        'failed',
+      );
+      this.errorLogger.logError(
+        new Error('init_user_record did not answer in time'),
+        'Failed to initialize user record',
+      );
+    }, userRecordReadinessTimeoutMs);
   }
 
   private clearReadinessTimer(): void {
@@ -561,6 +857,7 @@ export class SneatUserService {
       (snapshot) => {
         if (!isStillWaiting()) return;
         if (snapshot.exists()) {
+          this.onUserRecordReady(uid);
           this.directlyReadRecord = { uid, accountGeneration };
           this.initAcknowledged = undefined;
           this.deferredMissingUserDocSnapshot = undefined;
@@ -671,6 +968,7 @@ export class SneatUserService {
   }
 
   private onUserSignedOut(): void {
+    this.retireEmailSignUpsUnlessFor(undefined);
     this.clearReadinessTimer();
     this.directlyReadRecord = undefined;
     this.accountGeneration++;
@@ -681,6 +979,17 @@ export class SneatUserService {
     this.pendingAuthState = undefined;
     this.deferredMissingUserDocSnapshot = undefined;
     this.unsubscribeFromUserDoc();
+    this.dropApiTokenUnlessFor(undefined);
+  }
+
+  /**
+   * Drops an API token the email sign-up form set for an account that is no
+   * longer the current one, so the next account's requests (its
+   * init_user_record on the public login route) never carry it.
+   */
+  private dropApiTokenUnlessFor(uid: string | undefined): void {
+    // Optional: @sneat/api before this method satisfies the peer range.
+    this.sneatApiService.clearApiAuthTokenUnlessFor?.(uid);
   }
 
   // private createUserRecord(userDocRef: DocumentReference, authUser: ISneatAuthUser): void {

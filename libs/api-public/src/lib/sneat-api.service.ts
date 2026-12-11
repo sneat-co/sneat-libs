@@ -41,8 +41,13 @@ export class SneatApiService implements ISneatApiService, OnDestroy {
     this.baseUrl = baseUrl ?? DefaultSneatAppApiBaseUrl;
   }
 
-  setApiAuthToken = (token?: string): void =>
-    this.authTokenBridge.setExplicitToken(token);
+  /** See SneatApiAuthTokenBridge.setExplicitToken. */
+  setApiAuthToken = (token?: string, uid?: string): void =>
+    this.authTokenBridge.setExplicitToken(token, uid);
+
+  /** See SneatApiAuthTokenBridge.clearExplicitTokenUnlessFor. */
+  clearApiAuthTokenUnlessFor = (uid?: string): void =>
+    this.authTokenBridge.clearExplicitTokenUnlessFor(uid);
 
   post<T>(
     endpoint: string,
