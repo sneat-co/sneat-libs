@@ -30,7 +30,7 @@ import {
   ISneatAuthUser,
   SneatAuthStateService,
 } from '../sneat-auth-state-service';
-import { BehaviorSubject, Observable, ReplaySubject } from 'rxjs';
+import { BehaviorSubject, Observable, ReplaySubject, Subscription } from 'rxjs';
 import { initUserRecordRequestFromAuthUser } from './init-user-record-request';
 import { UserRecordService } from './user-record.service';
 
@@ -83,8 +83,13 @@ export class SneatUserService {
   private watchTimer?: ReturnType<typeof setTimeout>;
   private watchGeneration = 0;
   private accountGeneration = 0;
-  private initOperationID = 0;
-  private activeInit?: { uid: string; accountGeneration: number; id: number };
+  /** The in-flight init_user_record of the current listener, if any. */
+  private activeInit?: {
+    uid: string;
+    accountGeneration: number;
+    watchGeneration: number;
+    subscription?: Subscription;
+  };
   private initAcknowledged?: { uid: string; accountGeneration: number };
   private readinessTimer?: ReturnType<typeof setTimeout>;
   /**
@@ -105,9 +110,17 @@ export class SneatUserService {
 
   private _unsubscribeFromUserDoc?: Unsubscribe;
 
+  /**
+   * Retires the current listener and everything scoped to it: its readiness
+   * timer, the stale-snapshot guard, a deferred missing snapshot and any
+   * in-flight init_user_record (Retry and identity changes start their own).
+   */
   private unsubscribeFromUserDoc() {
     this.clearReadinessTimer();
     this.directlyReadRecord = undefined;
+    this.deferredMissingUserDocSnapshot = undefined;
+    this.activeInit?.subscription?.unsubscribe();
+    this.activeInit = undefined;
     clearTimeout(this.watchTimer);
     this.watchTimer = undefined;
     this.watchGeneration++;
@@ -339,7 +352,6 @@ export class SneatUserService {
     if (this.pendingUID !== uid || this.uid) {
       this.accountGeneration++;
       this.initAcknowledged = undefined;
-      this.activeInit = undefined;
       this.pendingAuthState = undefined;
       this.deferredMissingUserDocSnapshot = undefined;
       const hadCurrentUID = !!this.uid;
@@ -444,19 +456,26 @@ export class SneatUserService {
     const accountGeneration = this.accountGeneration;
     if (!uid || !this.isCurrentAuthIdentity(uid, authUser, accountGeneration))
       return;
+    const watchGeneration = this.watchGeneration;
     if (
       this.activeInit?.uid === uid &&
-      this.activeInit.accountGeneration === accountGeneration
+      this.activeInit.accountGeneration === accountGeneration &&
+      this.activeInit.watchGeneration === watchGeneration
     ) {
       return;
     }
-    const operation = { uid, accountGeneration, id: ++this.initOperationID };
+    const operation: NonNullable<SneatUserService['activeInit']> = {
+      uid,
+      accountGeneration,
+      watchGeneration,
+    };
     this.activeInit = operation;
     const request = initUserRecordRequestFromAuthUser(authUser);
-    this.userRecordService.initUserRecord(request).subscribe({
+    const subscription = this.userRecordService.initUserRecord(request).subscribe({
       next: () => {
         if (this.activeInit === operation) this.activeInit = undefined;
         if (
+          this.watchGeneration !== watchGeneration ||
           !this.isCurrentAuthIdentity(uid, authUser, accountGeneration) ||
           // 'ready': nothing to wait for. 'failed' (e.g. the listener errored
           // meanwhile): Retry initializes again and gets its own acknowledgement.
@@ -471,6 +490,7 @@ export class SneatUserService {
       error: (error) => {
         if (this.activeInit === operation) this.activeInit = undefined;
         if (
+          this.watchGeneration !== watchGeneration ||
           !this.isCurrentAuthIdentity(uid, authUser, accountGeneration) ||
           this.userState$.value.userRecordStatus === 'ready'
         )
@@ -483,6 +503,9 @@ export class SneatUserService {
         this.errorLogger.logError(error, 'Failed to initialize user record');
       },
     });
+    // A synchronous reply has already cleared activeInit; keep the handle
+    // only while the request is still in flight.
+    if (this.activeInit === operation) operation.subscription = subscription;
   }
 
   private clearReadinessTimer(): void {
@@ -542,6 +565,8 @@ export class SneatUserService {
           this.deferredMissingUserDocSnapshot = undefined;
           this.userState$.next({
             ...this.userState$.value,
+            // The latest same-UID auth state, as a listener snapshot would use.
+            ...this.currentAuthState,
             record: snapshot.data() as IUserRecord,
             userRecordStatus: 'ready',
           });
