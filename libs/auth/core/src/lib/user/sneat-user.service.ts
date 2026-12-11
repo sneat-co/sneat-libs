@@ -32,7 +32,7 @@ import {
 } from '../sneat-auth-state-service';
 import { BehaviorSubject, Observable, ReplaySubject, Subscription } from 'rxjs';
 import { initUserRecordRequestFromAuthUser } from './init-user-record-request';
-import { UserRecordService } from './user-record.service';
+import { IInitUserRecordRequest, UserRecordService } from './user-record.service';
 
 export interface ISneatUserState extends ISneatAuthState {
   record?: IUserRecord | null; // undefined => not loaded yet, null = does not exists
@@ -60,6 +60,14 @@ export const userRecordReadinessTimeoutMs = 5000;
  * and the listener stays subscribed meanwhile.
  */
 export const userRecordDirectReadAttempts = 3;
+
+/** An email sign-up's init_user_record request: the email names the account. */
+export interface IEmailSignUpInitRequest extends IInitUserRecordRequest {
+  readonly email: string;
+}
+
+const sameEmail = (a?: string | null, b?: string | null): boolean =>
+  !!a?.trim() && a.trim().toLowerCase() === b?.trim().toLowerCase();
 
 @Injectable({ providedIn: 'root' }) // TODO: lazy loading
 export class SneatUserService {
@@ -97,6 +105,13 @@ export class SneatUserService {
    * delivered; cleared with that listener or when it delivers the record.
    */
   private directlyReadRecord?: { uid: string; accountGeneration: number };
+  /**
+   * The full init_user_record request of an email sign-up (names, Space),
+   * kept until its account's record is ready: the service's own init, and
+   * Retry, send it in place of the minimal request derived from the auth user.
+   * Matched by email until an account claims it, then bound to that uid.
+   */
+  private emailSignUp?: { request: IEmailSignUpInitRequest; uid?: string };
   private readonly firestore: AngularFirestore;
 
   private readonly userChanged$ = new ReplaySubject<string | undefined>(1);
@@ -146,6 +161,7 @@ export class SneatUserService {
     // and listener with it, so none fires into a destroyed injector.
     inject(DestroyRef).onDestroy(() => {
       authStateSubscription.unsubscribe();
+      this.emailSignUp = undefined;
       this.accountGeneration++;
       this.unsubscribeFromUserDoc();
     });
@@ -161,6 +177,51 @@ export class SneatUserService {
 
   public setUserCountry(countryID: string): Observable<void> {
     return this.sneatApiService.post('users/set_user_country', { countryID });
+  }
+
+  /**
+   * Keeps an email sign-up's init_user_record request for the account about to
+   * be created, so that account is initialized once, by this service, with the
+   * names and Space the user typed, and Retry sends them again.
+   *
+   * Call it before creating the account: the service initializes the record as
+   * soon as its listener sees it missing, which can precede the caller's
+   * continuation after account creation. Returns a function that withdraws the
+   * request (when creating the account failed); it does nothing once another
+   * sign-up has replaced it.
+   */
+  public expectEmailSignUp(request: IEmailSignUpInitRequest): () => void {
+    const emailSignUp = { request };
+    this.emailSignUp = emailSignUp;
+    return () => {
+      if (this.emailSignUp === emailSignUp) this.emailSignUp = undefined;
+    };
+  }
+
+  /** Drops a kept sign-up request bound to an account other than `uid`. */
+  private retireEmailSignUpUnlessFor(uid?: string): void {
+    const boundUID = this.emailSignUp?.uid;
+    if (boundUID && boundUID !== uid) this.emailSignUp = undefined;
+  }
+
+  private initUserRecordRequestFor(
+    authUser: ISneatAuthUser,
+  ): IInitUserRecordRequest {
+    const emailSignUp = this.emailSignUp;
+    if (
+      emailSignUp &&
+      (emailSignUp.uid
+        ? emailSignUp.uid === authUser.uid
+        : sameEmail(emailSignUp.request.email, authUser.email))
+    ) {
+      emailSignUp.uid = authUser.uid;
+      return emailSignUp.request;
+    }
+    return initUserRecordRequestFromAuthUser(authUser);
+  }
+
+  private onUserRecordReady(uid: string): void {
+    if (this.emailSignUp?.uid === uid) this.emailSignUp = undefined;
   }
 
   /**
@@ -224,6 +285,7 @@ export class SneatUserService {
       return;
     }
     const { uid } = authUser;
+    this.retireEmailSignUpUnlessFor(uid);
     this.currentAuthState = authState;
     this.accountGeneration++;
     this.initAcknowledged = undefined;
@@ -351,6 +413,7 @@ export class SneatUserService {
     // previous account immediately, but do not assign this UID or start a
     // watcher until the auth service publishes the matching ready token.
     if (this.pendingUID !== uid || this.uid) {
+      this.retireEmailSignUpUnlessFor(uid);
       this.accountGeneration++;
       this.initAcknowledged = undefined;
       this.pendingAuthState = undefined;
@@ -401,6 +464,7 @@ export class SneatUserService {
     if (recordExists) {
       this.clearReadinessTimer();
       this.directlyReadRecord = undefined;
+      if (authUser) this.onUserRecordReady(authUser.uid);
     } else if (
       authUser?.uid === this.directlyReadRecord?.uid &&
       this.accountGeneration === this.directlyReadRecord?.accountGeneration
@@ -471,7 +535,7 @@ export class SneatUserService {
       watchGeneration,
     };
     this.activeInit = operation;
-    const request = initUserRecordRequestFromAuthUser(authUser);
+    const request = this.initUserRecordRequestFor(authUser);
     const subscription = this.userRecordService.initUserRecord(request).subscribe({
       next: () => {
         if (this.activeInit === operation) this.activeInit = undefined;
@@ -671,6 +735,7 @@ export class SneatUserService {
   }
 
   private onUserSignedOut(): void {
+    this.retireEmailSignUpUnlessFor(undefined);
     this.clearReadinessTimer();
     this.directlyReadRecord = undefined;
     this.accountGeneration++;

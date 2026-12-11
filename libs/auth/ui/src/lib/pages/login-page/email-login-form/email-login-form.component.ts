@@ -30,9 +30,8 @@ import {
 } from '@ionic/angular';
 import { SneatApiService } from '@sneat/api';
 import {
-  IInitUserRecordRequest,
   SneatAuthStateService,
-  UserRecordService,
+  SneatUserService,
 } from '@sneat/auth-core';
 import { createSetFocusToInput } from '@sneat/ui';
 import {
@@ -93,7 +92,7 @@ export class EmailLoginFormComponent implements OnInit {
   private readonly afAuth = inject(SNEAT_FIREBASE_AUTH);
   private readonly randomIdService = inject(RandomIdService);
   private readonly sneatApiService = inject(SneatApiService);
-  private readonly userRecordService = inject(UserRecordService);
+  private readonly sneatUserService = inject(SneatUserService);
   private readonly authStateService = inject(SneatAuthStateService, {
     optional: true,
   });
@@ -190,6 +189,21 @@ export class EmailLoginFormComponent implements OnInit {
     const password = this.randomIdService.newRandomId({ len: 9 });
 
     this.setSigningWith('email');
+    // SneatUserService initializes the new account's record, once, with this
+    // request (and resends it on Retry). Hand it over before the account
+    // exists: the service may see the record missing before we resume below.
+    const withdrawSignUp = this.sneatUserService.expectEmailSignUp({
+      authProvider: 'password',
+      email,
+      ianaTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      names: { firstName, lastName },
+      space: this.appInfo.requiredSpaceType
+        ? {
+            type: this.appInfo.requiredSpaceType,
+            title: spaceTitle,
+          }
+        : undefined,
+    });
     try {
       // const auth = getAuth(getApp());
       const auth = this.getFirebaseAuth();
@@ -203,28 +217,7 @@ export class EmailLoginFormComponent implements OnInit {
         ?.getIdToken()
         .then((token) => {
           this.sneatApiService.setApiAuthToken(token);
-          const request: IInitUserRecordRequest = {
-            authProvider: 'password',
-            email,
-            ianaTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            names: { firstName, lastName },
-            space: this.appInfo.requiredSpaceType
-              ? {
-                  type: this.appInfo.requiredSpaceType,
-                  title: spaceTitle,
-                }
-              : undefined,
-          };
-          this.userRecordService.initUserRecord(request).subscribe({
-            next: () => this.onLoggedIn(userCredential),
-            error: (err) => {
-              this.analyticsService.logEvent('FailedToSetUserTitle');
-              this.errorLogger.logError(err, 'Failed to set user title', {
-                feedback: false,
-              });
-              this.onLoggedIn(userCredential);
-            },
-          });
+          this.onLoggedIn(userCredential);
         })
         .catch(
           this.errorHandler(
@@ -233,6 +226,7 @@ export class EmailLoginFormComponent implements OnInit {
           ),
         );
     } catch (e) {
+      withdrawSignUp();
       if ((e as FirebaseError).code === 'auth/email-already-in-use') {
         this.switchToSignInForExistingAccount();
         return;
