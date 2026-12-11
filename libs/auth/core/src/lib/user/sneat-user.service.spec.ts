@@ -613,6 +613,62 @@ describe('SneatUserService', () => {
       }
     });
 
+    it('ignores a direct read that rejects after the user signed out', async () => {
+      vi.useFakeTimers();
+      try {
+        const { runTransaction } = await import('firebase/firestore');
+        let rejectRead: (error: unknown) => void = () => undefined;
+        // The last attempt is the one whose failure would be reported.
+        for (let i = 1; i < userRecordDirectReadAttempts; i++) {
+          vi.mocked(runTransaction).mockRejectedValueOnce(new Error('offline'));
+        }
+        vi.mocked(runTransaction).mockImplementationOnce(
+          (() => new Promise((_resolve, reject) => (rejectRead = reject))) as never,
+        );
+        await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(
+          userRecordReadinessTimeoutMs * userRecordDirectReadAttempts,
+        );
+        expect(runTransaction).toHaveBeenCalledTimes(userRecordDirectReadAttempts);
+        authStateSubject.next({ status: 'notAuthenticated' } as never);
+        rejectRead(new Error('offline'));
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs * 2);
+        // Neither re-armed nor reported.
+        expect(runTransaction).toHaveBeenCalledTimes(userRecordDirectReadAttempts);
+        expect(errorLogger().logError).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not apply account A's direct read to account B", async () => {
+      vi.useFakeTimers();
+      try {
+        const { doc, runTransaction } = await import('firebase/firestore');
+        let resolveRead: (snapshot: unknown) => void = () => undefined;
+        vi.mocked(runTransaction).mockImplementation(
+          (() => new Promise((resolve) => (resolveRead = resolve))) as never,
+        );
+        const { states } = await signInAndAcknowledgeInit();
+        await vi.advanceTimersByTimeAsync(userRecordReadinessTimeoutMs);
+        expect(runTransaction).toHaveBeenCalledOnce();
+        vi.mocked(doc).mockReturnValue({ id: 'other' } as never);
+        authStateSubject.next({
+          status: 'authenticated',
+          user: { uid: 'other', isAnonymous: false } as never,
+        });
+        resolveRead(persisted('Buyer record'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(states.at(-1)).toMatchObject({
+          user: { uid: 'other' },
+          userRecordStatus: 'loading',
+        });
+        expect(states.at(-1)?.record).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('ignores a direct read that resolves after the user signed out', async () => {
       vi.useFakeTimers();
       try {
