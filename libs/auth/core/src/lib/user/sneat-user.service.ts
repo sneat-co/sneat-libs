@@ -12,6 +12,7 @@ import {
   collection,
   doc,
   onSnapshot,
+  runTransaction,
   Unsubscribe,
 } from 'firebase/firestore';
 import { SneatApiService } from '@sneat/api';
@@ -40,6 +41,18 @@ export interface ISneatUserState extends ISneatAuthState {
 
 const UsersCollection = 'users';
 
+/**
+ * How long to wait, after init_user_record succeeded, for the user-record
+ * listener to deliver the persisted record before reading it directly.
+ *
+ * The listener normally delivers within milliseconds of the API reply. The
+ * Firestore emulator can deliver a just-created doc after it already reported
+ * the doc missing at a later read time; the SDK then drops the create as
+ * outdated and the listener never sees the record, so without this bound a new
+ * account would wait on "Preparing your account…" until the page reloads.
+ */
+export const userRecordReadinessTimeoutMs = 5000;
+
 @Injectable({ providedIn: 'root' }) // TODO: lazy loading
 export class SneatUserService {
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
@@ -65,6 +78,9 @@ export class SneatUserService {
   private initOperationID = 0;
   private activeInit?: { uid: string; accountGeneration: number; id: number };
   private initAcknowledged?: { uid: string; accountGeneration: number };
+  private readinessTimer?: ReturnType<typeof setTimeout>;
+  /** Set when a direct read confirmed the record the listener has not delivered. */
+  private directlyReadRecord?: { uid: string; accountGeneration: number };
 
   private readonly userChanged$ = new ReplaySubject<string | undefined>(1);
   public readonly userChanged = this.userChanged$.asObservable();
@@ -78,6 +94,7 @@ export class SneatUserService {
   private _unsubscribeFromUserDoc?: Unsubscribe;
 
   private unsubscribeFromUserDoc() {
+    this.clearReadinessTimer();
     clearTimeout(this.watchTimer);
     this.watchTimer = undefined;
     this.watchGeneration++;
@@ -347,6 +364,16 @@ export class SneatUserService {
     // console.log('SneatUserService => userDocSnapshot.exists:', userDocSnapshot.exists)
     const authUser = authState.user;
     const recordExists = userDocSnapshot.exists();
+    if (recordExists) {
+      this.clearReadinessTimer();
+      this.directlyReadRecord = undefined;
+    } else if (
+      authUser?.uid === this.directlyReadRecord?.uid &&
+      this.accountGeneration === this.directlyReadRecord?.accountGeneration
+    ) {
+      // The listener is behind a record a direct read already confirmed.
+      return;
+    }
     const initAcknowledged = this.initAcknowledged;
     if (
       recordExists &&
@@ -414,7 +441,9 @@ export class SneatUserService {
         )
           return;
         this.initAcknowledged = { uid, accountGeneration };
-        // API acknowledgement is not readiness. Wait for the persisted snapshot.
+        // API acknowledgement is not readiness. Wait for the persisted snapshot,
+        // but not forever: see userRecordReadinessTimeoutMs.
+        this.armReadinessTimer(authUser, accountGeneration);
       },
       error: (error) => {
         if (this.activeInit === operation) this.activeInit = undefined;
@@ -431,6 +460,82 @@ export class SneatUserService {
         this.errorLogger.logError(error, 'Failed to initialize user record');
       },
     });
+  }
+
+  private clearReadinessTimer(): void {
+    clearTimeout(this.readinessTimer);
+    this.readinessTimer = undefined;
+  }
+
+  private armReadinessTimer(
+    authUser: ISneatAuthUser,
+    accountGeneration: number,
+  ): void {
+    this.clearReadinessTimer();
+    this.readinessTimer = setTimeout(() => {
+      this.readinessTimer = undefined;
+      this.readUserRecordDirectly(authUser, accountGeneration);
+    }, userRecordReadinessTimeoutMs);
+  }
+
+  /**
+   * Reads the user record with a transaction, which goes to the server rather
+   * than through the listener's cache (getDocFromServer would not: it reads via
+   * a snapshot listener and returns the same stale "missing" view).
+   */
+  private readUserRecordDirectly(
+    authUser: ISneatAuthUser,
+    accountGeneration: number,
+  ): void {
+    const uid = authUser.uid;
+    const isStillWaiting = () =>
+      this.isCurrentAuthIdentity(uid, authUser, accountGeneration) &&
+      this.userState$.value.userRecordStatus === 'loading';
+    if (!isStillWaiting()) return;
+    const userDocRef = this.userDocRef(uid);
+    runInInjectionContext(this.injector, () =>
+      runTransaction(userDocRef.firestore, (tx) => tx.get(userDocRef)),
+    ).then(
+      (snapshot) => {
+        if (!isStillWaiting()) return;
+        if (snapshot.exists()) {
+          this.directlyReadRecord = { uid, accountGeneration };
+          this.initAcknowledged = undefined;
+          this.deferredMissingUserDocSnapshot = undefined;
+          this.userState$.next({
+            ...this.userState$.value,
+            record: snapshot.data() as IUserRecord,
+            userRecordStatus: 'ready',
+          });
+          return;
+        }
+        this.failAfterUnconfirmedInit(
+          uid,
+          authUser,
+          new Error('user record is missing after init_user_record succeeded'),
+        );
+      },
+      (error) => {
+        if (!isStillWaiting()) return;
+        this.failAfterUnconfirmedInit(uid, authUser, error);
+      },
+    );
+  }
+
+  private failAfterUnconfirmedInit(
+    uid: string,
+    authUser: ISneatAuthUser,
+    error: unknown,
+  ): void {
+    // Forget the acknowledgement so Retry calls init_user_record again
+    // (it is idempotent) and waits for its own bounded acknowledgement.
+    this.initAcknowledged = undefined;
+    this.setUserRecordStatus(
+      uid,
+      { status: 'authenticated', user: authUser },
+      'failed',
+    );
+    this.errorLogger.logError(error, 'User record not ready after init');
   }
 
   /** Retry record watch and initialization after a failed first-load attempt. */
@@ -494,6 +599,8 @@ export class SneatUserService {
   }
 
   private onUserSignedOut(): void {
+    this.clearReadinessTimer();
+    this.directlyReadRecord = undefined;
     this.accountGeneration++;
     this.initAcknowledged = undefined;
     this.uid = undefined;
