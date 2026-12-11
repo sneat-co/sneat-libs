@@ -79,8 +79,21 @@ export abstract class SpaceBaseComponent
   private readonly spaceIDChanged = new Subject<string | undefined>();
   private readonly spaceTypeChanged = new Subject<SpaceType | undefined>();
 
+  /**
+   * Emits once each time the space ID changes, and never replays.
+   *
+   * End per-space watches with this, not with spaceIDChanged$: that stream
+   * replays the current ID (shareReplay(1)) to every new subscriber, so a
+   * `takeUntil(spaceIDChanged$)` added after anything has subscribed to it
+   * fires at once and ends the watch before its first value
+   * (sneat-co/sneat-libs#226). The constructor's effect calls next() only on a
+   * real change, so this stream needs no distinctUntilChanged().
+   */
+  protected readonly spaceIDSwitched$: Observable<string | undefined> =
+    this.spaceIDChanged.asObservable().pipe(this.takeUntilDestroyed());
+
   protected takeUntilSpaceIdChanged<T>(): MonoTypeOperatorFunction<T> {
-    return takeUntil(this.spaceIDChanged$);
+    return takeUntil(this.spaceIDSwitched$);
   }
 
   protected readonly spaceBriefChanged = new Subject<
@@ -188,7 +201,12 @@ export abstract class SpaceBaseComponent
       this.$spaceDbo.set(undefined);
       this.spaceDboChanged.next(undefined);
       if (spaceID && this.isBrowser) {
-        setTimeout(() => this.subscribeForSpaceChanges(spaceID), 1);
+        setTimeout(() => {
+          // The space may have switched (or cleared) within the delay.
+          if (this.$spaceID() === spaceID) {
+            this.subscribeForSpaceChanges(spaceID);
+          }
+        }, 1);
       }
     });
 
@@ -321,7 +339,7 @@ export abstract class SpaceBaseComponent
       .watchSpace(spaceID)
       .pipe(
         this.takeUntilDestroyed(),
-        takeUntil(this.spaceIDChanged$),
+        this.takeUntilSpaceIdChanged(),
         map((space) => {
           return {
             ...space,

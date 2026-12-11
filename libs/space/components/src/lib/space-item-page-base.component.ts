@@ -126,8 +126,11 @@ export abstract class SpaceItemPageBaseComponent<
         .pipe(
           this.takeUntilDestroyed(),
           takeUntil(
-            this.spaceIDChanged$.pipe(
-              // TODO: the below filter is a workaround for a bug in our implementation
+            // Not spaceIDChanged$: its replay of the previous space ID would
+            // end this watch at once after a space+item switch (sneat-libs#226).
+            this.spaceIDSwitched$.pipe(
+              // The route sets the new space before the constructor's effect
+              // announces it; that announcement must not end this watch.
               filter((spaceID) => spaceID !== space.id),
               // eslint-disable-next-line @typescript-eslint/no-unused-vars
               tap((_spaceID) => {
