@@ -1,6 +1,6 @@
 {
   "name": "@sneat/data",
-  "version": "0.27.57",
+  "version": "0.27.58",
   "publishConfig": {
     "access": "public"
   },

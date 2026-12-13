@@ -1,3 +1,13 @@
+## 0.27.58 (2026-12-13)
+
+### 🩹 Fixes
+
+- @sneat/components keeps unconfirmed cancellation visible while buyers check subscription status. ([053672d](https://github.com/sneat-co/sneat-libs/commit/053672d))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.57 (2026-12-13)
 
 ### 🩹 Fixes
