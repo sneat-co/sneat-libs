@@ -30,7 +30,11 @@ const item: ManagedSubscription = {
   canCancel: true,
   canTransfer: true,
 };
-async function setup(accountId = '', transfer = false) {
+async function setup(
+  accountId = '',
+  transfer = false,
+  cancellationRefused?: SubscriptionSettingsPort['cancellationRefused'],
+) {
   let identity!: (value: string | null) => void;
   const port = {
     observeIdentity: vi.fn((callback: (value: string | null) => void) => {
@@ -45,6 +49,7 @@ async function setup(accountId = '', transfer = false) {
       canCancel: false,
       scheduledEndUTC: item.paidThroughUTC,
     }),
+    cancellationRefused,
     transfer: vi.fn().mockResolvedValue(undefined),
     spaces: () => [
       { id: 'source', title: 'Acme' },
@@ -124,15 +129,21 @@ it('cancels only after explicit confirmation and never double-submits', async ()
   confirm.click();
   confirm.click();
   expect(port.cancel).toHaveBeenCalledTimes(1);
+  await fixture.whenStable();
+  expect(button('Keep subscription')).toBeUndefined();
+  expect(fixture.nativeElement.textContent).toContain(
+    'Requesting cancellation…',
+  );
   finish({
     ...item,
     status: 'cancellation_scheduled',
     canCancel: false,
     scheduledEndUTC: item.paidThroughUTC,
   });
-  await fixture.whenStable();
-  expect(fixture.nativeElement.textContent).toMatch(
-    /Renewal cancelled\. Access ends\s+Nov 13, 2026\./,
+  await vi.waitFor(() =>
+    expect(fixture.nativeElement.textContent).toMatch(
+      /Renewal cancelled\. Access ends\s+Nov 13, 2026\./,
+    ),
   );
 });
 it.each([
@@ -161,8 +172,6 @@ it.each([
       priceConfirmed: false,
     };
     port.read.mockResolvedValue(subscription);
-    port.cancel.mockRejectedValueOnce(new Error('cancellation resolving'));
-    port.message.mockReturnValue('Cancellation status is still being checked.');
     port.cancel.mockResolvedValue({
       ...subscription,
       status: 'cancellation_scheduled',
@@ -181,15 +190,7 @@ it.each([
     );
     button('Confirm cancellation').click();
     await fixture.whenStable();
-    expect(details.querySelector('[role="alert"]')?.textContent).toBe(
-      'Cancellation status is still being checked.',
-    );
-    button('Confirm cancellation').click();
-    await fixture.whenStable();
-    expect(port.cancel.mock.calls).toEqual([
-      ['test', item.accountId],
-      ['test', item.accountId],
-    ]);
+    expect(port.cancel.mock.calls).toEqual([['test', item.accountId]]);
     expect(details.textContent).toContain('Renewal cancelled.');
     expect(details.textContent).toContain(
       'The access end date could not be verified.',
@@ -199,6 +200,187 @@ it.each([
     );
     expect(button('Cancel renewal')).toBeUndefined();
     expect(button('Confirm cancellation')).toBeUndefined();
+  },
+);
+it('keeps an unconfirmed cancellation visible through failed and ordinary reads', async () => {
+  const { fixture, port, identity, button } = await setup(item.accountId);
+  const details = fixture.nativeElement as HTMLElement;
+  const pending = 'Cancellation hasn’t been confirmed';
+  port.cancel.mockRejectedValueOnce(new Error('cancellation_resolving'));
+  identity('buyer');
+  await fixture.whenStable();
+  button('Cancel renewal').click();
+  await fixture.whenStable();
+  button('Confirm cancellation at period end').click();
+  await fixture.whenStable();
+
+  const expectPending = () => {
+    expect(details.textContent).toContain(pending);
+    expect(details.textContent).toMatch(/contact support with reference/);
+    expect(details.textContent).not.toContain('Renewal cancelled.');
+    expect(button('Keep subscription')).toBeUndefined();
+    expect(button('Cancel renewal')).toBeUndefined();
+    expect(button('Confirm cancellation at period end')).toBeUndefined();
+    expect(button('Check cancellation status')).toBeDefined();
+    expect(port.cancel).toHaveBeenCalledOnce();
+  };
+  expectPending();
+
+  port.message.mockReturnValue('This subscription is no longer available.');
+  port.read.mockRejectedValueOnce(new Error('not_found'));
+  button('Check cancellation status').click();
+  await fixture.whenStable();
+  expect(details.querySelector('[role="alert"]')?.textContent).toBe(
+    'This subscription is no longer available.',
+  );
+  expectPending();
+
+  for (const projection of [
+    item,
+    { ...item, status: 'check_status', priceConfirmed: false },
+    { ...item, status: 'check_status', canCancel: false },
+    {
+      ...item,
+      accountId: 'purchase-two',
+      status: 'cancellation_scheduled',
+      canCancel: false,
+    },
+  ]) {
+    port.read.mockResolvedValueOnce(projection);
+    button('Check cancellation status').click();
+    await fixture.whenStable();
+    expectPending();
+  }
+  const detailReads = port.read.mock.calls;
+  expect(detailReads).toHaveLength(6);
+  expect(
+    detailReads.every(([mode, id]) => mode === 'test' && id === item.accountId),
+  ).toBe(true);
+
+  port.read.mockResolvedValueOnce({
+    ...item,
+    status: 'cancellation_scheduled',
+    canCancel: false,
+    scheduledEndUTC: item.paidThroughUTC,
+  });
+  button('Check cancellation status').click();
+  await fixture.whenStable();
+  expect(details.textContent).toMatch(
+    /Renewal cancelled\. Access ends\s+Nov 13, 2026\./,
+  );
+  expect(details.textContent).not.toContain(pending);
+  expect(button('Check cancellation status')).toBeUndefined();
+  expect(port.cancel).toHaveBeenCalledOnce();
+});
+
+it('requires a new detail read and explicit confirmation after a definite refusal', async () => {
+  const refusal = new Error('cannot_cancel');
+  const { fixture, port, identity, button } = await setup(
+    item.accountId,
+    false,
+    (error) => error === refusal,
+  );
+  port.cancel.mockRejectedValueOnce(refusal);
+  port.message.mockReturnValue(
+    'This subscription cannot currently be cancelled.',
+  );
+  identity('buyer');
+  await fixture.whenStable();
+  button('Cancel renewal').click();
+  await fixture.whenStable();
+  button('Confirm cancellation at period end').click();
+  await fixture.whenStable();
+  expect(
+    fixture.nativeElement.querySelector('[role="alert"]')?.textContent,
+  ).toBe('This subscription cannot currently be cancelled.');
+  expect(button('Keep subscription')).toBeUndefined();
+  expect(button('Cancel renewal')).toBeUndefined();
+  expect(button('Check cancellation status')).toBeUndefined();
+  button('Retry').click();
+  await fixture.whenStable();
+  expect(port.read).toHaveBeenCalledTimes(2);
+  expect(port.cancel).toHaveBeenCalledOnce();
+  button('Cancel renewal').click();
+  await fixture.whenStable();
+  expect(button('Keep subscription')).toBeDefined();
+  expect(button('Confirm cancellation at period end')).toBeDefined();
+  expect(port.cancel).toHaveBeenCalledOnce();
+});
+
+it.each(['ended', 'refunded'])(
+  'clears an unconfirmed response when the same subscription is verified %s',
+  async (status) => {
+    const { fixture, port, identity, button } = await setup(item.accountId);
+    port.cancel.mockResolvedValueOnce({
+      ...item,
+      accountId: 'purchase-two',
+      status: 'cancellation_scheduled',
+      canCancel: false,
+    });
+    identity('buyer');
+    await fixture.whenStable();
+    button('Cancel renewal').click();
+    await fixture.whenStable();
+    button('Confirm cancellation at period end').click();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Cancellation hasn’t been confirmed',
+    );
+    port.read.mockResolvedValueOnce({ ...item, status, canCancel: false });
+    button('Check cancellation status').click();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain(
+      status === 'ended' ? 'Ended' : 'Refunded',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Renewal cancelled.',
+    );
+    expect(button('Check cancellation status')).toBeUndefined();
+    expect(port.cancel).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['payer', 'account', 'mode'] as const)(
+  'discards a delayed status read and unconfirmed state after changing the %s',
+  async (context) => {
+    const { fixture, port, identity, button } = await setup(item.accountId);
+    port.cancel.mockRejectedValueOnce(new Error('cancellation_resolving'));
+    identity('buyer');
+    await fixture.whenStable();
+    button('Cancel renewal').click();
+    await fixture.whenStable();
+    button('Confirm cancellation at period end').click();
+    await fixture.whenStable();
+
+    let finish!: (value: ManagedSubscription) => void;
+    port.read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    button('Check cancellation status').click();
+    const next = {
+      ...item,
+      accountId: context === 'account' ? 'purchase-two' : item.accountId,
+      spaceTitle: 'Northwind',
+    };
+    port.read.mockResolvedValueOnce(next);
+    if (context === 'payer') identity('another-buyer');
+    if (context === 'account')
+      fixture.componentRef.setInput('accountId', next.accountId);
+    if (context === 'mode') fixture.componentRef.setInput('mode', 'live');
+    await fixture.whenStable();
+    finish({ ...item, status: 'cancellation_scheduled', canCancel: false });
+    await fixture.whenStable();
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Northwind');
+    expect(text).not.toMatch(
+      /Cancellation hasn’t been confirmed|Renewal cancelled/,
+    );
+    expect(button('Check cancellation status')).toBeUndefined();
+    expect(button('Cancel renewal')).toBeDefined();
+    expect(port.cancel).toHaveBeenCalledOnce();
   },
 );
 it.each([
@@ -432,10 +614,24 @@ it('focuses confirmation, returns to its opener, and focuses the result', async 
   confirm.focus();
   button('Confirm cancellation at period end').click();
   await fixture.whenStable();
-  await vi.waitFor(() => focused(button('Confirm cancellation at period end')));
-  expect(details.querySelector('[role="alert"]')).not.toBeNull();
+  await vi.waitFor(() =>
+    expect(active()?.textContent?.trim()).toBe(
+      'Cancellation hasn’t been confirmed',
+    ),
+  );
+  const check = focusableButton('Check cancellation status');
+  check.focus();
+  button('Check cancellation status').click();
+  await fixture.whenStable();
+  await vi.waitFor(() => focused(button('Check cancellation status')));
 
-  button('Confirm cancellation at period end').click();
+  port.read.mockResolvedValueOnce({
+    ...item,
+    status: 'cancellation_scheduled',
+    canCancel: false,
+    scheduledEndUTC: item.paidThroughUTC,
+  });
+  button('Check cancellation status').click();
   await fixture.whenStable();
   await vi.waitFor(() =>
     expect(active()?.textContent?.trim().replace(/\s+/g, ' ')).toBe(
@@ -476,7 +672,9 @@ it('preserves focus on Back when a pending cancellation succeeds', async () => {
       scheduledEndUTC: item.paidThroughUTC,
     });
     await fixture.whenStable();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
 
     expect(details.textContent).toContain('Renewal cancelled.');
     expect(document.activeElement === back).toBe(true);

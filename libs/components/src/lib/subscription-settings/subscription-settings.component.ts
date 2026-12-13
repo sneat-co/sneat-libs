@@ -59,6 +59,8 @@ export interface SubscriptionSettingsPort {
   ): Promise<{ items: ManagedSubscription[]; next?: string }>;
   read(mode: 'live' | 'test', id: string): Promise<ManagedSubscription>;
   cancel(mode: 'live' | 'test', id: string): Promise<ManagedSubscription>;
+  /** True only when the server definitively refused before dispatching cancellation. */
+  cancellationRefused?(error: unknown): boolean;
   transfer(
     mode: 'live' | 'test',
     item: ManagedSubscription,
@@ -74,6 +76,16 @@ export interface SubscriptionSettingsPort {
 }
 export const SUBSCRIPTION_SETTINGS =
   new InjectionToken<SubscriptionSettingsPort>('SubscriptionSettings');
+
+type CancellationState =
+  'idle' | 'confirming' | 'submitting' | 'unconfirmed' | 'refused';
+
+function cancellationResolved(item: ManagedSubscription): boolean {
+  return (
+    item.canCancel === false &&
+    ['cancellation_scheduled', 'ended', 'refunded'].includes(item.status)
+  );
+}
 
 function subscriptionDate(value: string): Date | undefined {
   // Accept RFC 3339 timestamps with an explicit zone. Date alone accepts
@@ -111,6 +123,18 @@ function subscriptionDate(value: string): Date | undefined {
     IonSelect,
     IonSelectOption,
   ],
+  styles: `
+    .cancellation-action {
+      max-inline-size: 100%;
+      height: auto;
+      min-height: 36px;
+      white-space: normal;
+    }
+
+    .cancellation-action::part(native) {
+      padding-block: 8px;
+    }
+  `,
   template: `
     @if (!identity()) {
       <ion-card
@@ -119,13 +143,15 @@ function subscriptionDate(value: string): Date | undefined {
         ></ion-card
       >
     } @else {
-      @if (busy()) {
+      @if (cancellation() === 'submitting') {
+        <p role="status">Requesting cancellation…</p>
+      } @else if (busy() && cancellation() !== 'unconfirmed') {
         <p role="status">Checking your subscriptions…</p>
       }
-      @if (error()) {
+      @if (error() && cancellation() !== 'unconfirmed') {
         <ion-card
           ><ion-card-content
-            ><p role="alert">{{ error() }}</p>
+            ><p #operationError role="alert" tabindex="-1">{{ error() }}</p>
             <ion-button fill="outline" [disabled]="busy()" (click)="refresh()"
               >Retry</ion-button
             >
@@ -165,7 +191,9 @@ function subscriptionDate(value: string): Date | undefined {
         }
       } @else if (selected(); as item) {
         @let dates = accessDates();
-        @let renewalCancelled = item.status === 'cancellation_scheduled';
+        @let unconfirmed = cancellation() === 'unconfirmed';
+        @let renewalCancelled =
+          item.status === 'cancellation_scheduled' && !unconfirmed;
         <ion-card>
           <ion-item-divider color="light">
             <ion-label class="ion-text-wrap"
@@ -176,7 +204,7 @@ function subscriptionDate(value: string): Date | undefined {
             <p>
               Receiving space: <strong>{{ item.spaceTitle }}</strong>
             </p>
-            @if (!renewalCancelled) {
+            @if (!renewalCancelled && !unconfirmed) {
               <p #cancellationStatus tabindex="-1">{{ status(item) }}</p>
             }
             @if (item.priceConfirmed) {
@@ -197,7 +225,7 @@ function subscriptionDate(value: string): Date | undefined {
               <p>
                 <strong
                   >{{
-                    renewalCancelled || dates.scheduledEnd
+                    renewalCancelled || unconfirmed || dates.scheduledEnd
                       ? 'Price per period'
                       : 'Renewal'
                   }}: {{ item.renewalMinor / 100 | currency: item.currency }} /
@@ -209,7 +237,8 @@ function subscriptionDate(value: string): Date | undefined {
             }
             @if (dates.paidThrough) {
               <p>
-                Paid through {{ dates.paidThrough | date: 'mediumDate' : 'UTC' }}
+                Paid through
+                {{ dates.paidThrough | date: 'mediumDate' : 'UTC' }}
               </p>
             }
             <div aria-live="polite">
@@ -253,11 +282,16 @@ function subscriptionDate(value: string): Date | undefined {
                 >Transfer paid access</ion-button
               >
             }
-            @if (!transferView() && item.canCancel) {
+            @if (
+              !transferView() &&
+              item.canCancel &&
+              !unconfirmed &&
+              cancellation() !== 'refused'
+            ) {
               <ion-button
                 #cancelTrigger
-                [hidden]="confirmCancel()"
-                [style.display]="confirmCancel() ? 'none' : null"
+                [hidden]="showConfirmation()"
+                [style.display]="showConfirmation() ? 'none' : null"
                 fill="clear"
                 color="danger"
                 [disabled]="busy()"
@@ -267,7 +301,39 @@ function subscriptionDate(value: string): Date | undefined {
             }
           </ion-card-content>
         </ion-card>
-        @if (confirmCancel() && item.canCancel) {
+        @if (unconfirmed) {
+          <ion-card>
+            <ion-item-divider color="light">
+              <ion-label class="ion-text-wrap">
+                <h2 #cancellationStatus tabindex="-1">
+                  Cancellation hasn’t been confirmed
+                </h2>
+              </ion-label>
+            </ion-item-divider>
+            <ion-card-content>
+              <p>
+                Your request may still take effect. Check its status below. If
+                it remains unconfirmed, contact support with reference
+                {{ item.accountId.slice(-8) }}.
+              </p>
+              @if (busy()) {
+                <p role="status">Checking cancellation status…</p>
+              }
+              @if (error()) {
+                <p role="alert">{{ error() }}</p>
+              }
+              <ion-button
+                #checkCancellation
+                class="cancellation-action"
+                fill="outline"
+                [disabled]="busy()"
+                (click)="checkCancellationStatus()"
+                >Check cancellation status</ion-button
+              >
+            </ion-card-content>
+          </ion-card>
+        }
+        @if (showConfirmation() && item.canCancel) {
           <ion-card>
             <ion-item-divider color="light">
               <ion-label>
@@ -289,6 +355,7 @@ function subscriptionDate(value: string): Date | undefined {
               <p>Your other subscriptions won’t change.</p>
               <ion-button
                 #confirmButton
+                class="cancellation-action"
                 color="danger"
                 [disabled]="busy()"
                 (click)="cancel()"
@@ -298,12 +365,14 @@ function subscriptionDate(value: string): Date | undefined {
                     : 'Confirm cancellation'
                 }}</ion-button
               >
-              <ion-button
-                fill="clear"
-                [disabled]="busy()"
-                (click)="keepSubscription()"
-                >Keep subscription</ion-button
-              >
+              @if (cancellation() === 'confirming') {
+                <ion-button
+                  fill="clear"
+                  [disabled]="busy()"
+                  (click)="keepSubscription()"
+                  >Keep subscription</ion-button
+                >
+              }
             </ion-card-content></ion-card
           >
         }
@@ -388,6 +457,12 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   private readonly cancellationStatus = viewChild('cancellationStatus', {
     read: ElementRef<HTMLElement>,
   });
+  private readonly operationError = viewChild('operationError', {
+    read: ElementRef<HTMLElement>,
+  });
+  private readonly checkCancellation = viewChild('checkCancellation', {
+    read: ElementRef<HTMLElement>,
+  });
   readonly accountId = input('');
   readonly mode = input<'live' | 'test'>('live');
   readonly transferView = input(false);
@@ -400,7 +475,11 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   protected readonly error = signal('');
   protected readonly next = signal('');
   protected readonly target = signal('');
-  protected readonly confirmCancel = signal(false);
+  protected readonly cancellation = signal<CancellationState>('idle');
+  protected readonly showConfirmation = computed(() => {
+    const state = this.cancellation();
+    return state === 'confirming' || state === 'submitting';
+  });
   protected readonly accessDates = computed(() => {
     const item = this.selected();
     const firstPaid = item && subscriptionDate(item.firstPaidUTC);
@@ -463,7 +542,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       this.error.set('');
       this.busy.set(false);
       this.target.set('');
-      this.confirmCancel.set(false);
+      this.cancellation.set('idle');
       if (this.identity())
         untracked(() => {
           void this.read(false);
@@ -487,21 +566,35 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   protected resume(item: ManagedSubscription) {
     return this.port?.resume(this.mode(), item);
   }
-  private async read(more: boolean): Promise<void> {
-    if (!this.port || !this.identity() || this.busy()) return;
+  private async read(
+    more: boolean,
+    checkingCancellation = false,
+  ): Promise<void> {
+    const context = this.contextKey();
+    if (!this.port || !this.identity() || this.busy() || this.key !== context)
+      return;
     const generation = this.generation;
+    const isCurrent = () =>
+      generation === this.generation && context === this.contextKey();
     this.busy.set(true);
     this.error.set('');
     try {
-      if (this.accountId()) {
-        const item = await this.port.read(this.mode(), this.accountId());
-        if (generation === this.generation) {
-          this.selected.set(item);
-          if (!item.canCancel) this.confirmCancel.set(false);
+      const accountId = this.accountId();
+      if (accountId) {
+        const item = await this.port.read(this.mode(), accountId);
+        if (!isCurrent()) return;
+        if (item.accountId !== accountId)
+          throw new Error('Invalid subscription');
+        this.selected.set(item);
+        const cancellation = this.cancellation();
+        if (cancellation === 'unconfirmed') {
+          if (cancellationResolved(item)) this.cancellation.set('idle');
+        } else if (cancellation === 'refused' || !item.canCancel) {
+          this.cancellation.set('idle');
         }
       } else {
         const page = await this.port.load(this.mode(), more ? this.next() : '');
-        if (generation === this.generation) {
+        if (isCurrent()) {
           this.items.set([
             ...new Map(
               [...(more ? this.items() : []), ...page.items].map((i) => [
@@ -514,10 +607,19 @@ export class SubscriptionSettingsComponent implements OnDestroy {
         }
       }
     } catch (error) {
-      if (generation === this.generation)
-        this.error.set(this.port.message(error));
+      if (isCurrent()) this.error.set(this.port.message(error));
     } finally {
-      if (generation === this.generation) this.busy.set(false);
+      if (isCurrent()) {
+        this.busy.set(false);
+        if (checkingCancellation) {
+          this.focusCancellation(
+            this.cancellation() === 'unconfirmed'
+              ? this.checkCancellation
+              : this.cancellationStatus,
+            true,
+          );
+        }
+      }
     }
   }
   refresh(): void {
@@ -526,13 +628,19 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   protected loadMore(): void {
     void this.read(true);
   }
+  protected checkCancellationStatus(): void {
+    if (this.cancellation() === 'unconfirmed') void this.read(false, true);
+  }
+
   protected openCancellation(): void {
-    this.confirmCancel.set(true);
+    if (this.busy() || this.cancellation() !== 'idle') return;
+    this.cancellation.set('confirming');
     this.focusCancellation(this.cancelHeading);
   }
 
   protected keepSubscription(): void {
-    this.confirmCancel.set(false);
+    if (this.busy() || this.cancellation() !== 'confirming') return;
+    this.cancellation.set('idle');
     this.focusCancellation(this.cancelTrigger);
   }
 
@@ -576,7 +684,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       !item?.canCancel ||
       !this.port ||
       this.busy() ||
-      !this.confirmCancel() ||
+      this.cancellation() !== 'confirming' ||
       this.key !== context
     )
       return;
@@ -588,18 +696,38 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       confirmButton &&
       confirmButton.ownerDocument.activeElement === confirmButton;
     this.busy.set(true);
+    this.cancellation.set('submitting');
     this.error.set('');
     try {
       const result = await this.port.cancel(this.mode(), item.accountId);
       if (isCurrent()) {
-        this.selected.set(result);
-        this.confirmCancel.set(false);
+        if (
+          result.accountId === item.accountId &&
+          cancellationResolved(result)
+        ) {
+          this.selected.set(result);
+          this.cancellation.set('idle');
+        } else {
+          this.cancellation.set('unconfirmed');
+        }
         this.focusCancellation(this.cancellationStatus, true);
       }
     } catch (error) {
       if (isCurrent()) {
-        this.error.set(this.port.message(error));
-        if (hadConfirmFocus) this.focusCancellation(this.confirmButton, true);
+        if (this.port.cancellationRefused?.(error)) {
+          this.cancellation.set('refused');
+          this.error.set(this.port.message(error));
+        } else {
+          this.cancellation.set('unconfirmed');
+        }
+        if (hadConfirmFocus) {
+          this.focusCancellation(
+            this.cancellation() === 'refused'
+              ? this.operationError
+              : this.cancellationStatus,
+            true,
+          );
+        }
       }
     } finally {
       if (isCurrent()) this.busy.set(false);
