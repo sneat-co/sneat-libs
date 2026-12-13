@@ -50,14 +50,18 @@ export interface ManagedSubscription {
   canCancel: boolean;
   canTransfer: boolean;
   sessionId?: string;
+  cancellationOutcome?: SubscriptionCancellationProgress;
 }
 
-export interface SubscriptionCancellationOutcome {
-  /** Refused means pre-dispatch. Closed means terminal without a verified schedule. */
-  kind: 'refused' | 'unconfirmed' | 'closed';
-  /** Buyer-facing guidance appropriate for the known outcome. */
+export interface SubscriptionCancellationProgress {
+  /** Closed means terminal without a verified schedule. */
+  kind: 'unconfirmed' | 'closed';
+  /** A buyer-facing description of the reported outcome. */
   message: string;
 }
+
+export type SubscriptionCancellationOutcome =
+  SubscriptionCancellationProgress | { kind: 'refused'; message: string };
 
 export interface SubscriptionSettingsPort {
   observeIdentity(callback: (id: string | null) => void): () => void;
@@ -67,7 +71,7 @@ export interface SubscriptionSettingsPort {
   ): Promise<{ items: ManagedSubscription[]; next?: string }>;
   read(mode: 'live' | 'test', id: string): Promise<ManagedSubscription>;
   cancel(mode: 'live' | 'test', id: string): Promise<ManagedSubscription>;
-  /** Classifies known cancellation errors. Unknown outcomes use generic guidance. */
+  /** Classifies known errors. Refused means the request was never dispatched. */
   cancellationOutcome?(
     error: unknown,
   ): SubscriptionCancellationOutcome | undefined;
@@ -89,7 +93,7 @@ export const SUBSCRIPTION_SETTINGS =
 
 type CancellationState =
   | { phase: 'idle' | 'confirming' | 'submitting' }
-  | { phase: 'unconfirmed'; outcome?: SubscriptionCancellationOutcome }
+  | { phase: 'unconfirmed'; outcome?: SubscriptionCancellationProgress }
   | { phase: 'refused'; message: string };
 
 function cancellationResolved(item: ManagedSubscription): boolean {
@@ -175,7 +179,11 @@ function subscriptionDate(value: string): Date | undefined {
             @if (error()) {
               <p role="alert">{{ error() }}</p>
             }
-            <ion-button fill="outline" [disabled]="busy()" (click)="refresh()"
+            <ion-button
+              #retryDetails
+              fill="outline"
+              [disabled]="busy()"
+              (click)="retrySubscriptionDetails()"
               >Retry</ion-button
             >
           </ion-card-content></ion-card
@@ -334,15 +342,16 @@ function subscriptionDate(value: string): Date | undefined {
               </ion-label>
             </ion-item-divider>
             <ion-card-content>
+              @if (cancellationState.outcome?.message; as message) {
+                <p>The last reported cancellation status was “{{ message }}”</p>
+              } @else if (cancellationState.outcome?.kind === 'closed') {
+                <p>The last report said the cancellation request had closed.</p>
+              } @else {
+                <p>Your request may still take effect.</p>
+              }
               <p>
-                {{
-                  cancellationState.outcome?.message ||
-                    (cancellationState.outcome?.kind === 'closed'
-                      ? 'The cancellation request is closed.'
-                      : 'Your request may still take effect.')
-                }}
-                Check its status below. If it remains unconfirmed, contact
-                support with reference
+                Check whether your subscription details confirm cancellation. If
+                it remains unconfirmed, contact support with reference
                 {{ item.accountId.slice(-8) }}.
               </p>
               @if (busy()) {
@@ -489,6 +498,9 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   private readonly operationError = viewChild('operationError', {
     read: ElementRef<HTMLElement>,
   });
+  private readonly retryDetails = viewChild('retryDetails', {
+    read: ElementRef<HTMLElement>,
+  });
   private readonly checkCancellation = viewChild('checkCancellation', {
     read: ElementRef<HTMLElement>,
   });
@@ -599,7 +611,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   }
   private async read(
     more: boolean,
-    checkingCancellation = false,
+    retryControl?: () => ElementRef<HTMLElement> | undefined,
   ): Promise<void> {
     const context = this.contextKey();
     if (!this.port || !this.identity() || this.busy() || this.key !== context)
@@ -618,10 +630,17 @@ export class SubscriptionSettingsComponent implements OnDestroy {
           throw new Error('Invalid subscription');
         this.selected.set(item);
         const phase = this.cancellation().phase;
-        if (phase === 'unconfirmed') {
-          if (cancellationResolved(item))
-            this.cancellation.set({ phase: 'idle' });
-        } else if (phase === 'refused' || !item.canCancel) {
+        if (cancellationResolved(item)) {
+          this.cancellation.set({ phase: 'idle' });
+        } else if (!this.transferView() && item.cancellationOutcome) {
+          this.cancellation.set({
+            phase: 'unconfirmed',
+            outcome: item.cancellationOutcome,
+          });
+        } else if (
+          phase !== 'unconfirmed' &&
+          (phase === 'refused' || !item.canCancel)
+        ) {
           this.cancellation.set({ phase: 'idle' });
         }
       } else {
@@ -643,11 +662,14 @@ export class SubscriptionSettingsComponent implements OnDestroy {
     } finally {
       if (isCurrent()) {
         this.busy.set(false);
-        if (checkingCancellation) {
+        if (retryControl) {
+          const phase = this.cancellation().phase;
           this.focusCancellation(
-            this.cancellation().phase === 'unconfirmed'
+            phase === 'unconfirmed'
               ? this.checkCancellation
-              : this.cancellationStatus,
+              : phase === 'refused'
+                ? retryControl
+                : this.cancellationStatus,
             true,
           );
         }
@@ -657,12 +679,29 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   refresh(): void {
     if (!this.busy()) void this.read(false);
   }
+  protected retrySubscriptionDetails(): void {
+    void this.read(
+      false,
+      this.cancellation().phase === 'refused' ? this.retryDetails : undefined,
+    );
+  }
   protected loadMore(): void {
     void this.read(true);
   }
   protected checkCancellationStatus(): void {
     if (this.cancellation().phase === 'unconfirmed')
-      void this.read(false, true);
+      void this.read(false, this.checkCancellation);
+  }
+
+  private classifyCancellation(
+    error: unknown,
+  ): SubscriptionCancellationOutcome | undefined {
+    try {
+      return this.port?.cancellationOutcome?.(error);
+    } catch {
+      // Classification is optional. The cancellation itself remains unconfirmed.
+      return undefined;
+    }
   }
 
   protected openCancellation(): void {
@@ -741,13 +780,19 @@ export class SubscriptionSettingsComponent implements OnDestroy {
           this.selected.set(result);
           this.cancellation.set({ phase: 'idle' });
         } else {
-          this.cancellation.set({ phase: 'unconfirmed' });
+          this.cancellation.set({
+            phase: 'unconfirmed',
+            outcome:
+              result.accountId === item.accountId
+                ? result.cancellationOutcome
+                : undefined,
+          });
         }
         this.focusCancellation(this.cancellationStatus, true);
       }
     } catch (error) {
       if (isCurrent()) {
-        const outcome = this.port.cancellationOutcome?.(error);
+        const outcome = this.classifyCancellation(error);
         if (outcome?.kind === 'refused') {
           this.cancellation.set({ phase: 'refused', message: outcome.message });
         } else {
