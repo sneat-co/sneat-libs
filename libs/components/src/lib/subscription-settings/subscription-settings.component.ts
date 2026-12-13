@@ -51,6 +51,14 @@ export interface ManagedSubscription {
   canTransfer: boolean;
   sessionId?: string;
 }
+
+export interface SubscriptionCancellationOutcome {
+  /** Refused means pre-dispatch. Closed means terminal without a verified schedule. */
+  kind: 'refused' | 'unconfirmed' | 'closed';
+  /** Buyer-facing guidance appropriate for the known outcome. */
+  message: string;
+}
+
 export interface SubscriptionSettingsPort {
   observeIdentity(callback: (id: string | null) => void): () => void;
   load(
@@ -59,8 +67,10 @@ export interface SubscriptionSettingsPort {
   ): Promise<{ items: ManagedSubscription[]; next?: string }>;
   read(mode: 'live' | 'test', id: string): Promise<ManagedSubscription>;
   cancel(mode: 'live' | 'test', id: string): Promise<ManagedSubscription>;
-  /** True only when the server definitively refused before dispatching cancellation. */
-  cancellationRefused?(error: unknown): boolean;
+  /** Classifies known cancellation errors. Unknown outcomes use generic guidance. */
+  cancellationOutcome?(
+    error: unknown,
+  ): SubscriptionCancellationOutcome | undefined;
   transfer(
     mode: 'live' | 'test',
     item: ManagedSubscription,
@@ -78,7 +88,9 @@ export const SUBSCRIPTION_SETTINGS =
   new InjectionToken<SubscriptionSettingsPort>('SubscriptionSettings');
 
 type CancellationState =
-  'idle' | 'confirming' | 'submitting' | 'unconfirmed' | 'refused';
+  | { phase: 'idle' | 'confirming' | 'submitting' }
+  | { phase: 'unconfirmed'; outcome?: SubscriptionCancellationOutcome }
+  | { phase: 'refused'; message: string };
 
 function cancellationResolved(item: ManagedSubscription): boolean {
   return (
@@ -136,6 +148,7 @@ function subscriptionDate(value: string): Date | undefined {
     }
   `,
   template: `
+    @let cancellationState = cancellation();
     @if (!identity()) {
       <ion-card
         ><ion-card-content
@@ -143,15 +156,25 @@ function subscriptionDate(value: string): Date | undefined {
         ></ion-card
       >
     } @else {
-      @if (cancellation() === 'submitting') {
+      @if (cancellationState.phase === 'submitting') {
         <p role="status">Requesting cancellation…</p>
-      } @else if (busy() && cancellation() !== 'unconfirmed') {
+      } @else if (busy() && cancellationState.phase !== 'unconfirmed') {
         <p role="status">Checking your subscriptions…</p>
       }
-      @if (error() && cancellation() !== 'unconfirmed') {
+      @if (
+        cancellationState.phase === 'refused' ||
+        (error() && cancellationState.phase !== 'unconfirmed')
+      ) {
         <ion-card
-          ><ion-card-content
-            ><p #operationError role="alert" tabindex="-1">{{ error() }}</p>
+          ><ion-card-content>
+            @if (cancellationState.phase === 'refused') {
+              <p #operationError role="alert" tabindex="-1">
+                {{ cancellationState.message }}
+              </p>
+            }
+            @if (error()) {
+              <p role="alert">{{ error() }}</p>
+            }
             <ion-button fill="outline" [disabled]="busy()" (click)="refresh()"
               >Retry</ion-button
             >
@@ -191,7 +214,7 @@ function subscriptionDate(value: string): Date | undefined {
         }
       } @else if (selected(); as item) {
         @let dates = accessDates();
-        @let unconfirmed = cancellation() === 'unconfirmed';
+        @let unconfirmed = cancellationState.phase === 'unconfirmed';
         @let renewalCancelled =
           item.status === 'cancellation_scheduled' && !unconfirmed;
         <ion-card>
@@ -286,7 +309,7 @@ function subscriptionDate(value: string): Date | undefined {
               !transferView() &&
               item.canCancel &&
               !unconfirmed &&
-              cancellation() !== 'refused'
+              cancellationState.phase !== 'refused'
             ) {
               <ion-button
                 #cancelTrigger
@@ -301,7 +324,7 @@ function subscriptionDate(value: string): Date | undefined {
             }
           </ion-card-content>
         </ion-card>
-        @if (unconfirmed) {
+        @if (cancellationState.phase === 'unconfirmed') {
           <ion-card>
             <ion-item-divider color="light">
               <ion-label class="ion-text-wrap">
@@ -312,8 +335,14 @@ function subscriptionDate(value: string): Date | undefined {
             </ion-item-divider>
             <ion-card-content>
               <p>
-                Your request may still take effect. Check its status below. If
-                it remains unconfirmed, contact support with reference
+                {{
+                  cancellationState.outcome?.message ||
+                    (cancellationState.outcome?.kind === 'closed'
+                      ? 'The cancellation request is closed.'
+                      : 'Your request may still take effect.')
+                }}
+                Check its status below. If it remains unconfirmed, contact
+                support with reference
                 {{ item.accountId.slice(-8) }}.
               </p>
               @if (busy()) {
@@ -365,7 +394,7 @@ function subscriptionDate(value: string): Date | undefined {
                     : 'Confirm cancellation'
                 }}</ion-button
               >
-              @if (cancellation() === 'confirming') {
+              @if (cancellationState.phase === 'confirming') {
                 <ion-button
                   fill="clear"
                   [disabled]="busy()"
@@ -475,10 +504,12 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   protected readonly error = signal('');
   protected readonly next = signal('');
   protected readonly target = signal('');
-  protected readonly cancellation = signal<CancellationState>('idle');
+  protected readonly cancellation = signal<CancellationState>({
+    phase: 'idle',
+  });
   protected readonly showConfirmation = computed(() => {
-    const state = this.cancellation();
-    return state === 'confirming' || state === 'submitting';
+    const phase = this.cancellation().phase;
+    return phase === 'confirming' || phase === 'submitting';
   });
   protected readonly accessDates = computed(() => {
     const item = this.selected();
@@ -542,7 +573,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       this.error.set('');
       this.busy.set(false);
       this.target.set('');
-      this.cancellation.set('idle');
+      this.cancellation.set({ phase: 'idle' });
       if (this.identity())
         untracked(() => {
           void this.read(false);
@@ -586,11 +617,12 @@ export class SubscriptionSettingsComponent implements OnDestroy {
         if (item.accountId !== accountId)
           throw new Error('Invalid subscription');
         this.selected.set(item);
-        const cancellation = this.cancellation();
-        if (cancellation === 'unconfirmed') {
-          if (cancellationResolved(item)) this.cancellation.set('idle');
-        } else if (cancellation === 'refused' || !item.canCancel) {
-          this.cancellation.set('idle');
+        const phase = this.cancellation().phase;
+        if (phase === 'unconfirmed') {
+          if (cancellationResolved(item))
+            this.cancellation.set({ phase: 'idle' });
+        } else if (phase === 'refused' || !item.canCancel) {
+          this.cancellation.set({ phase: 'idle' });
         }
       } else {
         const page = await this.port.load(this.mode(), more ? this.next() : '');
@@ -613,7 +645,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
         this.busy.set(false);
         if (checkingCancellation) {
           this.focusCancellation(
-            this.cancellation() === 'unconfirmed'
+            this.cancellation().phase === 'unconfirmed'
               ? this.checkCancellation
               : this.cancellationStatus,
             true,
@@ -629,18 +661,19 @@ export class SubscriptionSettingsComponent implements OnDestroy {
     void this.read(true);
   }
   protected checkCancellationStatus(): void {
-    if (this.cancellation() === 'unconfirmed') void this.read(false, true);
+    if (this.cancellation().phase === 'unconfirmed')
+      void this.read(false, true);
   }
 
   protected openCancellation(): void {
-    if (this.busy() || this.cancellation() !== 'idle') return;
-    this.cancellation.set('confirming');
+    if (this.busy() || this.cancellation().phase !== 'idle') return;
+    this.cancellation.set({ phase: 'confirming' });
     this.focusCancellation(this.cancelHeading);
   }
 
   protected keepSubscription(): void {
-    if (this.busy() || this.cancellation() !== 'confirming') return;
-    this.cancellation.set('idle');
+    if (this.busy() || this.cancellation().phase !== 'confirming') return;
+    this.cancellation.set({ phase: 'idle' });
     this.focusCancellation(this.cancelTrigger);
   }
 
@@ -684,7 +717,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       !item?.canCancel ||
       !this.port ||
       this.busy() ||
-      this.cancellation() !== 'confirming' ||
+      this.cancellation().phase !== 'confirming' ||
       this.key !== context
     )
       return;
@@ -696,7 +729,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       confirmButton &&
       confirmButton.ownerDocument.activeElement === confirmButton;
     this.busy.set(true);
-    this.cancellation.set('submitting');
+    this.cancellation.set({ phase: 'submitting' });
     this.error.set('');
     try {
       const result = await this.port.cancel(this.mode(), item.accountId);
@@ -706,23 +739,23 @@ export class SubscriptionSettingsComponent implements OnDestroy {
           cancellationResolved(result)
         ) {
           this.selected.set(result);
-          this.cancellation.set('idle');
+          this.cancellation.set({ phase: 'idle' });
         } else {
-          this.cancellation.set('unconfirmed');
+          this.cancellation.set({ phase: 'unconfirmed' });
         }
         this.focusCancellation(this.cancellationStatus, true);
       }
     } catch (error) {
       if (isCurrent()) {
-        if (this.port.cancellationRefused?.(error)) {
-          this.cancellation.set('refused');
-          this.error.set(this.port.message(error));
+        const outcome = this.port.cancellationOutcome?.(error);
+        if (outcome?.kind === 'refused') {
+          this.cancellation.set({ phase: 'refused', message: outcome.message });
         } else {
-          this.cancellation.set('unconfirmed');
+          this.cancellation.set({ phase: 'unconfirmed', outcome });
         }
         if (hadConfirmFocus) {
           this.focusCancellation(
-            this.cancellation() === 'refused'
+            outcome?.kind === 'refused'
               ? this.operationError
               : this.cancellationStatus,
             true,

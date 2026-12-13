@@ -33,7 +33,7 @@ const item: ManagedSubscription = {
 async function setup(
   accountId = '',
   transfer = false,
-  cancellationRefused?: SubscriptionSettingsPort['cancellationRefused'],
+  cancellationOutcome?: SubscriptionSettingsPort['cancellationOutcome'],
 ) {
   let identity!: (value: string | null) => void;
   const port = {
@@ -49,7 +49,7 @@ async function setup(
       canCancel: false,
       scheduledEndUTC: item.paidThroughUTC,
     }),
-    cancellationRefused,
+    cancellationOutcome,
     transfer: vi.fn().mockResolvedValue(undefined),
     spaces: () => [
       { id: 'source', title: 'Acme' },
@@ -216,6 +216,10 @@ it('keeps an unconfirmed cancellation visible through failed and ordinary reads'
 
   const expectPending = () => {
     expect(details.textContent).toContain(pending);
+    expect(details.textContent).toContain(
+      'Your request may still take effect.',
+    );
+    expect(details.textContent).not.toContain('cancellation_resolving');
     expect(details.textContent).toMatch(/contact support with reference/);
     expect(details.textContent).not.toContain('Renewal cancelled.');
     expect(button('Keep subscription')).toBeUndefined();
@@ -273,16 +277,76 @@ it('keeps an unconfirmed cancellation visible through failed and ordinary reads'
   expect(port.cancel).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ['unconfirmed', 'The cancellation status is still being checked.'],
+  ['closed', 'This cancellation request closed without confirmation.'],
+] as const)(
+  'retains safe %s guidance during failed and ordinary reads',
+  async (kind, message) => {
+    const reply = new Error('cancellation status');
+    const { fixture, port, identity, button } = await setup(
+      item.accountId,
+      false,
+      (error) => (error === reply ? { kind, message } : undefined),
+    );
+    port.cancel.mockRejectedValueOnce(reply);
+    port.message.mockReturnValue(
+      'Subscription details are temporarily unavailable.',
+    );
+    identity('buyer');
+    await fixture.whenStable();
+    button('Cancel renewal').click();
+    await fixture.whenStable();
+    button('Confirm cancellation at period end').click();
+    await fixture.whenStable();
+    const details = fixture.nativeElement as HTMLElement;
+
+    port.read.mockRejectedValueOnce(new Error('read unavailable'));
+    button('Check cancellation status').click();
+    await fixture.whenStable();
+    expect(details.querySelector('[role="alert"]')?.textContent).toBe(
+      'Subscription details are temporarily unavailable.',
+    );
+    expect(details.textContent).toContain(message);
+    expect(details.textContent).not.toContain(
+      'Your request may still take effect.',
+    );
+
+    port.read.mockResolvedValueOnce({ ...item, status: 'check_status' });
+    button('Check cancellation status').click();
+    await fixture.whenStable();
+    expect(details.textContent).toContain(message);
+    expect(details.querySelector('[role="alert"]')).toBeNull();
+    expect(button('Keep subscription')).toBeUndefined();
+    expect(button('Cancel renewal')).toBeUndefined();
+    expect(port.cancel).toHaveBeenCalledOnce();
+
+    port.read.mockResolvedValueOnce({
+      ...item,
+      status: 'cancellation_scheduled',
+      canCancel: false,
+    });
+    button('Check cancellation status').click();
+    await fixture.whenStable();
+    expect(details.textContent).toContain('Renewal cancelled.');
+    expect(details.textContent).not.toContain(message);
+  },
+);
+
 it('requires a new detail read and explicit confirmation after a definite refusal', async () => {
   const refusal = new Error('cannot_cancel');
+  const refusalMessage = 'This subscription cannot currently be cancelled.';
   const { fixture, port, identity, button } = await setup(
     item.accountId,
     false,
-    (error) => error === refusal,
+    (error) =>
+      error === refusal
+        ? { kind: 'refused', message: refusalMessage }
+        : undefined,
   );
   port.cancel.mockRejectedValueOnce(refusal);
   port.message.mockReturnValue(
-    'This subscription cannot currently be cancelled.',
+    'Subscription details are temporarily unavailable.',
   );
   identity('buyer');
   await fixture.whenStable();
@@ -291,14 +355,23 @@ it('requires a new detail read and explicit confirmation after a definite refusa
   button('Confirm cancellation at period end').click();
   await fixture.whenStable();
   expect(
-    fixture.nativeElement.querySelector('[role="alert"]')?.textContent,
-  ).toBe('This subscription cannot currently be cancelled.');
+    fixture.nativeElement.querySelector('[role="alert"]')?.textContent?.trim(),
+  ).toBe(refusalMessage);
   expect(button('Keep subscription')).toBeUndefined();
   expect(button('Cancel renewal')).toBeUndefined();
   expect(button('Check cancellation status')).toBeUndefined();
+  port.read.mockRejectedValueOnce(new Error('read unavailable'));
   button('Retry').click();
   await fixture.whenStable();
-  expect(port.read).toHaveBeenCalledTimes(2);
+  expect(fixture.nativeElement.textContent).toContain(refusalMessage);
+  expect(fixture.nativeElement.textContent).toContain(
+    'Subscription details are temporarily unavailable.',
+  );
+  expect(button('Cancel renewal')).toBeUndefined();
+  button('Retry').click();
+  await fixture.whenStable();
+  expect(fixture.nativeElement.textContent).not.toContain(refusalMessage);
+  expect(port.read).toHaveBeenCalledTimes(3);
   expect(port.cancel).toHaveBeenCalledOnce();
   button('Cancel renewal').click();
   await fixture.whenStable();
