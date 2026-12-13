@@ -1,14 +1,18 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   InjectionToken,
+  Injector,
   OnDestroy,
+  afterNextRender,
   computed,
   effect,
   inject,
   input,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
@@ -72,10 +76,20 @@ export const SUBSCRIPTION_SETTINGS =
   new InjectionToken<SubscriptionSettingsPort>('SubscriptionSettings');
 
 function subscriptionDate(value: string): Date | undefined {
-  // The backend serializes an unknown date as the Go zero time.
-  if (!value || value.trimStart().startsWith('0001-')) return;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date : undefined;
+  // Accept RFC 3339 timestamps with an explicit zone. Date alone accepts
+  // impossible calendar dates and normalizes them into a different month.
+  const parts =
+    /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(
+      value,
+    );
+  if (!parts || parts[0] !== value) return;
+  const [year, month, day] = parts.slice(1).map(Number);
+  // Year 0001 includes the backend's unknown-date sentinel.
+  if (year < 2 || month < 1 || month > 12 || day < 1) return;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (day > days[month - 1]) return;
+  return new Date(value);
 }
 
 @Component({
@@ -163,7 +177,7 @@ function subscriptionDate(value: string): Date | undefined {
               Receiving space: <strong>{{ item.spaceTitle }}</strong>
             </p>
             @if (!renewalCancelled) {
-              <p>{{ status(item) }}</p>
+              <p #cancellationStatus tabindex="-1">{{ status(item) }}</p>
             }
             @if (item.priceConfirmed) {
               <p>
@@ -194,25 +208,29 @@ function subscriptionDate(value: string): Date | undefined {
               <p>Price requires a payment status check.</p>
             }
             @if (dates.paidThrough) {
-              <p>Paid through {{ dates.paidThrough | date: 'mediumDate' }}</p>
+              <p>
+                Paid through {{ dates.paidThrough | date: 'mediumDate' : 'UTC' }}
+              </p>
             }
             <div aria-live="polite">
               @if (renewalCancelled) {
-                @if (dates.accessEnd) {
-                  <p>
-                    Renewal cancelled. Access ends
-                    {{ dates.accessEnd | date: 'mediumDate' }}.
-                  </p>
-                } @else {
-                  <p>Renewal cancelled.</p>
-                  @if (dates.scheduledEnd) {
+                <div #cancellationStatus tabindex="-1">
+                  @if (dates.accessEnd) {
                     <p>
-                      Subscription is scheduled to end
-                      {{ dates.scheduledEnd | date: 'mediumDate' }}.
+                      Renewal cancelled. Access ends
+                      {{ dates.accessEnd | date: 'mediumDate' : 'UTC' }}.
                     </p>
+                  } @else {
+                    <p>Renewal cancelled.</p>
+                    @if (dates.scheduledEnd) {
+                      <p>
+                        Subscription is scheduled to end
+                        {{ dates.scheduledEnd | date: 'mediumDate' : 'UTC' }}.
+                      </p>
+                    }
+                    <p>The access end date could not be verified.</p>
                   }
-                  <p>The access end date could not be verified.</p>
-                }
+                </div>
               }
             </div>
             @if (resume(item); as continuation) {
@@ -235,12 +253,15 @@ function subscriptionDate(value: string): Date | undefined {
                 >Transfer paid access</ion-button
               >
             }
-            @if (!transferView() && item.canCancel && !confirmCancel()) {
+            @if (!transferView() && item.canCancel) {
               <ion-button
+                #cancelTrigger
+                [hidden]="confirmCancel()"
+                [style.display]="confirmCancel() ? 'none' : null"
                 fill="clear"
                 color="danger"
                 [disabled]="busy()"
-                (click)="confirmCancel.set(true)"
+                (click)="openCancellation()"
                 >Cancel renewal</ion-button
               >
             }
@@ -249,7 +270,9 @@ function subscriptionDate(value: string): Date | undefined {
         @if (confirmCancel() && item.canCancel) {
           <ion-card>
             <ion-item-divider color="light">
-              <ion-label><h2>Confirm cancellation</h2></ion-label>
+              <ion-label>
+                <h2 #cancelHeading tabindex="-1">Confirm cancellation</h2>
+              </ion-label>
             </ion-item-divider>
             <ion-card-content>
               <p>
@@ -257,13 +280,15 @@ function subscriptionDate(value: string): Date | undefined {
               </p>
               @if (dates.paidThrough) {
                 <p>
-                  Paid through {{ dates.paidThrough | date: 'mediumDate' }}.
+                  Paid through
+                  {{ dates.paidThrough | date: 'mediumDate' : 'UTC' }}.
                 </p>
               } @else {
                 <p>The access end date could not be verified.</p>
               }
               <p>Your other subscriptions won’t change.</p>
               <ion-button
+                #confirmButton
                 color="danger"
                 [disabled]="busy()"
                 (click)="cancel()"
@@ -276,7 +301,7 @@ function subscriptionDate(value: string): Date | undefined {
               <ion-button
                 fill="clear"
                 [disabled]="busy()"
-                (click)="confirmCancel.set(false)"
+                (click)="keepSubscription()"
                 >Keep subscription</ion-button
               >
             </ion-card-content></ion-card
@@ -350,6 +375,19 @@ function subscriptionDate(value: string): Date | undefined {
 export class SubscriptionSettingsComponent implements OnDestroy {
   private readonly port = inject(SUBSCRIPTION_SETTINGS, { optional: true });
   private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
+  private readonly cancelTrigger = viewChild('cancelTrigger', {
+    read: ElementRef<HTMLElement>,
+  });
+  private readonly cancelHeading = viewChild('cancelHeading', {
+    read: ElementRef<HTMLElement>,
+  });
+  private readonly confirmButton = viewChild('confirmButton', {
+    read: ElementRef<HTMLElement>,
+  });
+  private readonly cancellationStatus = viewChild('cancellationStatus', {
+    read: ElementRef<HTMLElement>,
+  });
   readonly accountId = input('');
   readonly mode = input<'live' | 'test'>('live');
   readonly transferView = input(false);
@@ -398,20 +436,24 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       (s) => s.id !== this.selected()?.spaceID,
     ),
   );
+  private readonly contextKey = computed(() =>
+    [
+      this.identity(),
+      this.mode(),
+      this.accountId(),
+      this.transferView(),
+      this.requestId(),
+    ].join('|'),
+  );
   private generation = 0;
+  private focusRequest = 0;
   private key = '';
   private readonly stop = this.port?.observeIdentity((id) =>
     this.identity.set(id),
   );
   constructor() {
     effect(() => {
-      const key = [
-        this.identity(),
-        this.mode(),
-        this.accountId(),
-        this.transferView(),
-        this.requestId(),
-      ].join('|');
+      const key = this.contextKey();
       if (key === this.key) return;
       this.key = key;
       this.generation++;
@@ -484,24 +526,83 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   protected loadMore(): void {
     void this.read(true);
   }
+  protected openCancellation(): void {
+    this.confirmCancel.set(true);
+    this.focusCancellation(this.cancelHeading);
+  }
+
+  protected keepSubscription(): void {
+    this.confirmCancel.set(false);
+    this.focusCancellation(this.cancelTrigger);
+  }
+
+  private focusCancellation(
+    target: () => ElementRef<HTMLElement> | undefined,
+    restoreOnlyIfLost = false,
+  ): void {
+    const generation = this.generation;
+    const context = this.contextKey();
+    const request = ++this.focusRequest;
+    const focus = () => {
+      if (
+        request !== this.focusRequest ||
+        generation !== this.generation ||
+        context !== this.contextKey()
+      )
+        return;
+      const element = target()?.nativeElement;
+      if (!element) return;
+      const document = element.ownerDocument;
+      if (
+        restoreOnlyIfLost &&
+        document.activeElement !== document.body &&
+        document.activeElement !== element
+      )
+        return;
+      // An Ionic button's focusable control is inside its shadow root.
+      (element.shadowRoot?.querySelector('button') ?? element).focus();
+    };
+    afterNextRender(
+      // Let Ionic attach its shadow controls and slots before moving focus.
+      () => requestAnimationFrame(focus),
+      { injector: this.injector },
+    );
+  }
+
   protected async cancel(): Promise<void> {
     const item = this.selected();
-    if (!item?.canCancel || !this.port || this.busy() || !this.confirmCancel())
+    const context = this.contextKey();
+    if (
+      !item?.canCancel ||
+      !this.port ||
+      this.busy() ||
+      !this.confirmCancel() ||
+      this.key !== context
+    )
       return;
     const generation = this.generation;
+    const isCurrent = () =>
+      generation === this.generation && context === this.contextKey();
+    const confirmButton = this.confirmButton()?.nativeElement;
+    const hadConfirmFocus =
+      confirmButton &&
+      confirmButton.ownerDocument.activeElement === confirmButton;
     this.busy.set(true);
     this.error.set('');
     try {
       const result = await this.port.cancel(this.mode(), item.accountId);
-      if (generation === this.generation) {
+      if (isCurrent()) {
         this.selected.set(result);
         this.confirmCancel.set(false);
+        this.focusCancellation(this.cancellationStatus);
       }
     } catch (error) {
-      if (generation === this.generation)
+      if (isCurrent()) {
         this.error.set(this.port.message(error));
+        if (hadConfirmFocus) this.focusCancellation(this.confirmButton, true);
+      }
     } finally {
-      if (generation === this.generation) this.busy.set(false);
+      if (isCurrent()) this.busy.set(false);
     }
   }
   protected async transfer(): Promise<void> {
