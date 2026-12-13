@@ -594,7 +594,7 @@ export class SubscriptionSettingsComponent implements OnDestroy {
       if (isCurrent()) {
         this.selected.set(result);
         this.confirmCancel.set(false);
-        this.focusCancellation(this.cancellationStatus);
+        this.focusCancellation(this.cancellationStatus, true);
       }
     } catch (error) {
       if (isCurrent()) {

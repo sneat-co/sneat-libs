@@ -443,3 +443,44 @@ it('focuses confirmation, returns to its opener, and focuses the result', async 
     ),
   );
 });
+
+it('preserves focus on Back when a pending cancellation succeeds', async () => {
+  const { fixture, port, identity, button } = await setup(item.accountId);
+  const details = fixture.nativeElement as HTMLElement;
+  const document = details.ownerDocument;
+  const back = document.createElement('a');
+  back.href = '/subscriptions';
+  back.textContent = 'Back';
+  details.before(back);
+  try {
+    let finish!: (value: ManagedSubscription) => void;
+    port.cancel.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    identity('buyer');
+    await fixture.whenStable();
+    button('Cancel renewal').click();
+    await fixture.whenStable();
+    button('Confirm cancellation at period end').click();
+    expect(port.cancel).toHaveBeenCalledOnce();
+
+    back.focus();
+    expect(document.activeElement === back).toBe(true);
+    finish({
+      ...item,
+      status: 'cancellation_scheduled',
+      canCancel: false,
+      scheduledEndUTC: item.paidThroughUTC,
+    });
+    await fixture.whenStable();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    expect(details.textContent).toContain('Renewal cancelled.');
+    expect(document.activeElement === back).toBe(true);
+  } finally {
+    back.remove();
+  }
+});
