@@ -1,3 +1,13 @@
+## 0.27.57 (2026-12-13)
+
+### 🩹 Fixes
+
+- @sneat/components keeps renewal cancellation available when paid access dates cannot be verified and distinguishes the renewal schedule from the access end. ([d9d0ceb](https://github.com/sneat-co/sneat-libs/commit/d9d0ceb))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.56 (2026-12-11)
 
 ### 🩹 Fixes
