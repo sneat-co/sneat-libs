@@ -50,7 +50,11 @@ async function setup(accountId = '', transfer = false) {
       { id: 'source', title: 'Acme' },
       { id: 'target', title: 'Northwind' },
     ],
-    message: () => 'Current usage requires settlement. No access was moved.',
+    message: vi
+      .fn()
+      .mockReturnValue(
+        'Current usage requires settlement. No access was moved.',
+      ),
     resume: () => undefined,
   } satisfies SubscriptionSettingsPort;
   await TestBed.configureTestingModule({
@@ -99,7 +103,10 @@ it('cancels only after explicit confirmation and never double-submits', async ()
   button('Cancel renewal').click();
   await fixture.whenStable();
   expect(fixture.nativeElement.textContent).toContain(
-    'Your other subscriptions stay active',
+    'Your other subscriptions won’t change.',
+  );
+  expect(fixture.nativeElement.textContent).toContain(
+    'Paid through Nov 13, 2026',
   );
   button('Keep subscription').click();
   await fixture.whenStable();
@@ -124,7 +131,140 @@ it('cancels only after explicit confirmation and never double-submits', async ()
     scheduledEndUTC: item.paidThroughUTC,
   });
   await fixture.whenStable();
-  expect(fixture.nativeElement.textContent).toContain('Renewal cancelled');
+  expect(fixture.nativeElement.textContent).toMatch(
+    /Renewal cancelled\. Access ends\s+Nov 13, 2026\./,
+  );
+});
+it.each([
+  ['unknown', '0001-01-01T00:00:00Z'],
+  ['empty', ''],
+  ['invalid', 'invalid date'],
+  ['before the first payment', '2026-10-12T10:00:00Z'],
+  ['equal to the first payment', item.firstPaidUTC],
+])(
+  'allows eligible cancellation when the paid-through date is %s',
+  async (_, paidThroughUTC) => {
+    const { fixture, port, identity, button } = await setup(item.accountId);
+    const subscription = {
+      ...item,
+      status: 'check_status',
+      paidThroughUTC,
+      priceConfirmed: false,
+    };
+    port.read.mockResolvedValue(subscription);
+    port.cancel.mockRejectedValueOnce(new Error('cancellation resolving'));
+    port.message.mockReturnValue('Cancellation status is still being checked.');
+    port.cancel.mockResolvedValue({
+      ...subscription,
+      status: 'cancellation_scheduled',
+      canCancel: false,
+    });
+    identity('buyer');
+    await fixture.whenStable();
+    button('Cancel renewal').click();
+    await fixture.whenStable();
+    const details = fixture.nativeElement as HTMLElement;
+    expect(details.textContent).toContain(
+      'The access end date could not be verified.',
+    );
+    expect(details.textContent).not.toMatch(
+      /paid through|access remains|access ends|0001/i,
+    );
+    button('Confirm cancellation').click();
+    await fixture.whenStable();
+    expect(details.querySelector('[role="alert"]')?.textContent).toBe(
+      'Cancellation status is still being checked.',
+    );
+    button('Confirm cancellation').click();
+    await fixture.whenStable();
+    expect(port.cancel.mock.calls).toEqual([
+      ['test', item.accountId],
+      ['test', item.accountId],
+    ]);
+    expect(details.textContent).toContain('Renewal cancelled.');
+    expect(details.textContent).toContain(
+      'The access end date could not be verified.',
+    );
+    expect(details.textContent).not.toMatch(
+      /paid through|access remains|access ends|0001/i,
+    );
+    expect(button('Cancel renewal')).toBeUndefined();
+    expect(button('Confirm cancellation')).toBeUndefined();
+  },
+);
+it.each([
+  ['0001-01-01T00:00:00Z', false, false],
+  ['2026-12-13T10:00:00Z', true, true],
+  ['2026-10-12T10:00:00Z', false, true],
+])(
+  'separates the access end from a cancellation date of %s',
+  async (scheduledEndUTC, showSchedule, showPaidThrough) => {
+    const { fixture, port, identity, button } = await setup(item.accountId);
+    port.read.mockResolvedValue({
+      ...item,
+      status: 'cancellation_scheduled',
+      paidThroughUTC: showPaidThrough
+        ? item.paidThroughUTC
+        : '0001-01-01T00:00:00Z',
+      scheduledEndUTC,
+      canCancel: false,
+    });
+    identity('buyer');
+    await fixture.whenStable();
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Renewal cancelled.');
+    expect(text).toContain('Price per period');
+    expect(text).toContain('The access end date could not be verified.');
+    expect(text.includes('Subscription is scheduled to end')).toBe(
+      showSchedule,
+    );
+    expect(text.includes('Paid through')).toBe(showPaidThrough);
+    expect(text).not.toMatch(/access ends|0001/i);
+    expect(button('Cancel renewal')).toBeUndefined();
+  },
+);
+it('does not present a billing schedule alone as a verified access end', async () => {
+  const { fixture, port, identity } = await setup(item.accountId);
+  port.read.mockResolvedValue({
+    ...item,
+    status: 'cancellation_scheduled',
+    paidThroughUTC: '0001-01-01T00:00:00Z',
+    scheduledEndUTC: '2026-11-13T10:00:00Z',
+    canCancel: false,
+  });
+  identity('buyer');
+  await fixture.whenStable();
+  const text = fixture.nativeElement.textContent;
+  expect(text).toMatch(/Subscription is scheduled to end\s+Nov 13, 2026\./);
+  expect(text).toContain('The access end date could not be verified.');
+  expect(text).not.toMatch(/paid through|access ends|0001/i);
+});
+it('discards a delayed cancellation result after the payer changes', async () => {
+  const { fixture, port, identity, button } = await setup(item.accountId);
+  identity('buyer');
+  await fixture.whenStable();
+  button('Cancel renewal').click();
+  await fixture.whenStable();
+  let finish!: (value: ManagedSubscription) => void;
+  port.cancel.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  button('Confirm cancellation at period end').click();
+  port.read.mockResolvedValue({ ...item, spaceTitle: 'Northwind' });
+  identity('another-buyer');
+  await fixture.whenStable();
+  finish({
+    ...item,
+    status: 'cancellation_scheduled',
+    canCancel: false,
+  });
+  await fixture.whenStable();
+  expect(fixture.nativeElement.textContent).toContain('Northwind');
+  expect(fixture.nativeElement.textContent).not.toContain('Renewal cancelled');
+  expect(button('Confirm cancellation at period end')).toBeUndefined();
 });
 it('keeps projects/add-ons explicit and retries transfer with the same operation ID', async () => {
   const { fixture, port, identity, button, navigate } = await setup(

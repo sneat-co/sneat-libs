@@ -18,6 +18,7 @@ import { IonCardContent } from '@ionic/angular/ion-card-content';
 import { IonCardHeader } from '@ionic/angular/ion-card-header';
 import { IonCardTitle } from '@ionic/angular/ion-card-title';
 import { IonItem } from '@ionic/angular/ion-item';
+import { IonItemDivider } from '@ionic/angular/ion-item-divider';
 import { IonLabel } from '@ionic/angular/ion-label';
 import { IonList } from '@ionic/angular/ion-list';
 import { IonSelect } from '@ionic/angular/ion-select';
@@ -70,6 +71,13 @@ export interface SubscriptionSettingsPort {
 export const SUBSCRIPTION_SETTINGS =
   new InjectionToken<SubscriptionSettingsPort>('SubscriptionSettings');
 
+function subscriptionDate(value: string): Date | undefined {
+  // The backend serializes an unknown date as the Go zero time.
+  if (!value || value.trimStart().startsWith('0001-')) return;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
 @Component({
   selector: 'sneat-subscription-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -83,6 +91,7 @@ export const SUBSCRIPTION_SETTINGS =
     IonCardHeader,
     IonCardTitle,
     IonItem,
+    IonItemDivider,
     IonLabel,
     IonList,
     IonSelect,
@@ -141,15 +150,21 @@ export const SUBSCRIPTION_SETTINGS =
           >
         }
       } @else if (selected(); as item) {
+        @let dates = accessDates();
+        @let renewalCancelled = item.status === 'cancellation_scheduled';
         <ion-card>
-          <ion-card-header
-            ><ion-card-title>{{ item.label }}</ion-card-title></ion-card-header
-          >
+          <ion-item-divider color="light">
+            <ion-label class="ion-text-wrap"
+              ><h2>{{ item.label }}</h2></ion-label
+            >
+          </ion-item-divider>
           <ion-card-content>
             <p>
               Receiving space: <strong>{{ item.spaceTitle }}</strong>
             </p>
-            <p>{{ status(item) }}</p>
+            @if (!renewalCancelled) {
+              <p>{{ status(item) }}</p>
+            }
             @if (item.priceConfirmed) {
               <p>
                 Regular price:
@@ -168,9 +183,9 @@ export const SUBSCRIPTION_SETTINGS =
               <p>
                 <strong
                   >{{
-                    item.scheduledEndUTC.startsWith('0001-')
-                      ? 'Renewal'
-                      : 'Price per period'
+                    renewalCancelled || dates.scheduledEnd
+                      ? 'Price per period'
+                      : 'Renewal'
                   }}: {{ item.renewalMinor / 100 | currency: item.currency }} /
                   {{ item.period }}</strong
                 >
@@ -178,15 +193,28 @@ export const SUBSCRIPTION_SETTINGS =
             } @else {
               <p>Price requires a payment status check.</p>
             }
-            @if (!item.paidThroughUTC.startsWith('0001-')) {
-              <p>Paid through {{ item.paidThroughUTC | date: 'mediumDate' }}</p>
+            @if (dates.paidThrough) {
+              <p>Paid through {{ dates.paidThrough | date: 'mediumDate' }}</p>
             }
-            @if (!item.scheduledEndUTC.startsWith('0001-')) {
-              <p>
-                Renewal cancelled. Access ends
-                {{ item.scheduledEndUTC | date: 'mediumDate' }}.
-              </p>
-            }
+            <div aria-live="polite">
+              @if (renewalCancelled) {
+                @if (dates.accessEnd) {
+                  <p>
+                    Renewal cancelled. Access ends
+                    {{ dates.accessEnd | date: 'mediumDate' }}.
+                  </p>
+                } @else {
+                  <p>Renewal cancelled.</p>
+                  @if (dates.scheduledEnd) {
+                    <p>
+                      Subscription is scheduled to end
+                      {{ dates.scheduledEnd | date: 'mediumDate' }}.
+                    </p>
+                  }
+                  <p>The access end date could not be verified.</p>
+                }
+              }
+            </div>
             @if (resume(item); as continuation) {
               <ion-button
                 [routerLink]="continuation.path"
@@ -218,19 +246,32 @@ export const SUBSCRIPTION_SETTINGS =
             }
           </ion-card-content>
         </ion-card>
-        @if (confirmCancel()) {
-          <ion-card aria-label="Confirm cancellation"
-            ><ion-card-content>
+        @if (confirmCancel() && item.canCancel) {
+          <ion-card>
+            <ion-item-divider color="light">
+              <ion-label><h2>Confirm cancellation</h2></ion-label>
+            </ion-item-divider>
+            <ion-card-content>
               <p>
                 Cancel renewal for {{ item.label }} in {{ item.spaceTitle }}?
               </p>
-              <p>
-                Paid access remains until
-                {{ item.paidThroughUTC | date: 'mediumDate' }}. Your other
-                subscriptions stay active.
-              </p>
-              <ion-button color="danger" [disabled]="busy()" (click)="cancel()"
-                >Confirm cancellation at period end</ion-button
+              @if (dates.paidThrough) {
+                <p>
+                  Paid through {{ dates.paidThrough | date: 'mediumDate' }}.
+                </p>
+              } @else {
+                <p>The access end date could not be verified.</p>
+              }
+              <p>Your other subscriptions won’t change.</p>
+              <ion-button
+                color="danger"
+                [disabled]="busy()"
+                (click)="cancel()"
+                >{{
+                  dates.paidThrough
+                    ? 'Confirm cancellation at period end'
+                    : 'Confirm cancellation'
+                }}</ion-button
               >
               <ion-button
                 fill="clear"
@@ -322,6 +363,26 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   protected readonly next = signal('');
   protected readonly target = signal('');
   protected readonly confirmCancel = signal(false);
+  protected readonly accessDates = computed(() => {
+    const item = this.selected();
+    const firstPaid = item && subscriptionDate(item.firstPaidUTC);
+    const paidThrough = item && subscriptionDate(item.paidThroughUTC);
+    const scheduledEnd = item && subscriptionDate(item.scheduledEndUTC);
+    const paid =
+      paidThrough && (!firstPaid || paidThrough > firstPaid)
+        ? paidThrough
+        : undefined;
+    const scheduled =
+      scheduledEnd && (!firstPaid || scheduledEnd > firstPaid)
+        ? scheduledEnd
+        : undefined;
+    return {
+      paidThrough: paid,
+      scheduledEnd: scheduled,
+      // A schedule alone does not establish access through that date.
+      accessEnd: paid && scheduled && scheduled <= paid ? scheduled : undefined,
+    };
+  });
   protected readonly query = computed(() =>
     this.mode() === 'test' ? { checkout: 'test' } : {},
   );
@@ -392,7 +453,10 @@ export class SubscriptionSettingsComponent implements OnDestroy {
     try {
       if (this.accountId()) {
         const item = await this.port.read(this.mode(), this.accountId());
-        if (generation === this.generation) this.selected.set(item);
+        if (generation === this.generation) {
+          this.selected.set(item);
+          if (!item.canCancel) this.confirmCancel.set(false);
+        }
       } else {
         const page = await this.port.load(this.mode(), more ? this.next() : '');
         if (generation === this.generation) {
@@ -422,7 +486,8 @@ export class SubscriptionSettingsComponent implements OnDestroy {
   }
   protected async cancel(): Promise<void> {
     const item = this.selected();
-    if (!item || !this.port || this.busy() || !this.confirmCancel()) return;
+    if (!item?.canCancel || !this.port || this.busy() || !this.confirmCancel())
+      return;
     const generation = this.generation;
     this.busy.set(true);
     this.error.set('');
