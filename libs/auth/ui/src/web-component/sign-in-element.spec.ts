@@ -49,14 +49,14 @@ it('filters and orders providers, guards concurrent calls, and permits cancellat
       []),
   ];
   expect(buttons.map(({ dataset }) => dataset.provider)).toEqual([
-    'github.com',
     'google.com',
+    'github.com',
   ]);
   expect(buttons[0].querySelector('svg path')).toBeTruthy();
   buttons[0].click();
   buttons[1].click();
   expect(signInWithProvider).toHaveBeenCalledExactlyOnceWith(
-    'github.com',
+    'google.com',
     expect.any(AbortSignal),
   );
   expect(element.shadowRoot?.querySelector('form')).toBeNull();
@@ -73,12 +73,10 @@ it('filters and orders providers, guards concurrent calls, and permits cancellat
 it('validates email and passwords, handles mode changes, and keeps reset account-neutral', async () => {
   const signInWithEmail = vi.fn().mockResolvedValue(undefined);
   const signUpWithEmail = vi.fn().mockResolvedValue(undefined);
-  const resetPassword = vi
-    .fn()
-    .mockRejectedValue({
-      code: 'auth/user-not-found',
-      message: 'raw firebase error',
-    });
+  const resetPassword = vi.fn().mockRejectedValue({
+    code: 'auth/user-not-found',
+    message: 'raw firebase error',
+  });
   await mount(
     '<sneat-sign-in email><span slot="signup-note">Access is granted separately.</span></sneat-sign-in>',
     { signInWithEmail, signUpWithEmail, resetPassword },

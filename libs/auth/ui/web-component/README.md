@@ -32,7 +32,7 @@ form.actions = {
 ```
 
 Set `providers` to a comma-separated allowlist of canonical Firebase provider
-IDs in display order. Supported providers are `google.com`, `apple.com`,
+IDs. The display order is `google.com`, `apple.com`,
 `microsoft.com`, `facebook.com`, and `github.com`. Include `email` for native
 email input, login, account creation, and password reset. To use an existing
 Angular email flow, use `managed-email` and set `slot="email-form"` on the

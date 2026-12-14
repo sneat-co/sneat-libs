@@ -70,7 +70,7 @@
         [attr.providers-label]="L().quickLogin"
         [attr.separator-label]="L().or"
         [disabled]="!!signingWith()"
-        [providerLabels]="oauthLabels()"
+        [providerLabels]="webOAuthLabels()"
         [actions]="oauthActions"
       >
         <div slot="email-form">

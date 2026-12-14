@@ -62,7 +62,7 @@ import {
 } from './login-redirect-intent';
 import { combineLatest } from 'rxjs';
 import { AUTH_PANEL_UI_CONFIG } from './auth-panel-ui-config';
-import { AUTH_UI_LABELS } from '../../i18n/auth-ui-labels';
+import { AUTH_UI_LABELS, AUTH_UI_LABELS_EN } from '../../i18n/auth-ui-labels';
 
 import { RandomIdService } from '@sneat/random';
 
@@ -139,6 +139,9 @@ export class AuthPanelComponent implements OnInit {
       ]),
     );
   });
+  protected readonly webOAuthLabels = computed(() =>
+    this.L() === AUTH_UI_LABELS_EN ? {} : this.oauthLabels(),
+  );
   /**
    * "<b>me@example.com</b> already has an account." in the current language:
    * the text before and after the bold email.

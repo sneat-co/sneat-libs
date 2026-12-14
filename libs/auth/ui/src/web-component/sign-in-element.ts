@@ -187,11 +187,10 @@ export function defineSneatSignIn(): void {
           this.getAttribute('providers')
             ?.split(',')
             .map((id) => id.trim()) ?? [];
-        const allowed = requested.filter(
-          (id): id is (typeof OAUTH_PROVIDER_IDS)[number] =>
-            OAUTH_PROVIDER_IDS.some((provider) => provider === id),
+        const allowed = OAUTH_PROVIDER_IDS.filter((id) =>
+          requested.includes(id),
         );
-        view.setInput('providers', [...new Set(allowed)]);
+        view.setInput('providers', allowed);
         view.setInput('emailEnabled', this.hasAttribute('email'));
         view.setInput('managedEmail', this.hasAttribute('managed-email'));
         view.setInput('disabled', this.disabled);
