@@ -23,7 +23,33 @@
           "tsConfig": "libs/auth/ui/tsconfig.lib.prod.json"
         },
         "development": {}
-      }
+      },
+      "dependsOn": [
+        "^build",
+        "build-sign-in-browser"
+      ]
+    },
+    "build-sign-in-browser": {
+      "executor": "@angular/build:application",
+      "cache": true,
+      "outputs": [
+        "{projectRoot}/dist/web-component"
+      ],
+      "options": {
+        "browser": "libs/auth/ui/src/web-component/index.ts",
+        "tsConfig": "libs/auth/ui/tsconfig.browser.json",
+        "outputPath": "libs/auth/ui/dist/web-component",
+        "index": false,
+        "progress": false,
+        "optimization": true
+      },
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/tsconfig.base.json",
+        "{workspaceRoot}/tsconfig.angular.json",
+        "!{projectRoot}/dist/**"
+      ]
     }
   }
 }

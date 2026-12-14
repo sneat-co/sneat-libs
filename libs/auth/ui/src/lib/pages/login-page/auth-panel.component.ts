@@ -4,7 +4,10 @@ import {
   OAuthProviderId,
   OAuthProviderLabels,
 } from '@sneat/auth-ui/provider-buttons';
+import { defineSneatSignIn, type SneatSignInActions } from '@sneat/auth-ui/web-component';
+import { NgTemplateOutlet } from '@angular/common';
 import {
+  CUSTOM_ELEMENTS_SCHEMA,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
@@ -59,7 +62,7 @@ import {
 } from './login-redirect-intent';
 import { combineLatest } from 'rxjs';
 import { AUTH_PANEL_UI_CONFIG } from './auth-panel-ui-config';
-import { AUTH_UI_LABELS } from '../../i18n/auth-ui-labels';
+import { AUTH_UI_LABELS, AUTH_UI_LABELS_EN } from '../../i18n/auth-ui-labels';
 
 import { RandomIdService } from '@sneat/random';
 
@@ -82,6 +85,7 @@ const OAUTH_PROVIDER_NAMES: Readonly<Record<OAuthProviderId, string>> = {
   templateUrl: './auth-panel.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    NgTemplateOutlet,
     RouterLink,
     AuthProviderButtonsComponent,
     EmailLoginFormComponent,
@@ -99,6 +103,7 @@ const OAUTH_PROVIDER_NAMES: Readonly<Record<OAuthProviderId, string>> = {
     IonText,
   ],
   providers: [RandomIdService],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
 })
 export class AuthPanelComponent implements OnInit {
   protected readonly uiConfig = inject(AUTH_PANEL_UI_CONFIG);
@@ -120,6 +125,10 @@ export class AuthPanelComponent implements OnInit {
   protected readonly oauthProviders = OAUTH_PROVIDER_IDS.filter((provider) =>
     this.providerVisible(provider),
   );
+  protected readonly oauthProviderAttribute = this.oauthProviders.join(',');
+  protected readonly oauthActions: SneatSignInActions = {
+    signInWithProvider: (provider) => this.loginWith(provider),
+  };
   /** "Login with Google" etc. in the current language (brand names stay). */
   protected readonly oauthLabels = computed<OAuthProviderLabels>(() => {
     const L = this.L();
@@ -130,6 +139,9 @@ export class AuthPanelComponent implements OnInit {
       ]),
     );
   });
+  protected readonly webOAuthLabels = computed(() =>
+    this.L() === AUTH_UI_LABELS_EN ? {} : this.oauthLabels(),
+  );
   /**
    * "<b>me@example.com</b> already has an account." in the current language:
    * the text before and after the bold email.
@@ -143,6 +155,12 @@ export class AuthPanelComponent implements OnInit {
   });
   protected readonly oauthSigningWith = computed(() =>
     OAUTH_PROVIDER_IDS.find((provider) => provider === this.signingWith()),
+  );
+  /** The email form owns its pending UI. Guard only the provider actions while it runs. */
+  protected readonly webOAuthActions = computed(() =>
+    this.signingWith() && !this.oauthSigningWith()
+      ? undefined
+      : this.oauthActions,
   );
   protected readonly authRecoveryNeeded = signal(false);
   /** A sign-in that did not complete, explained above the sign-in methods. */
@@ -184,6 +202,9 @@ export class AuthPanelComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
+    if (this.uiConfig.useWebComponentProviders) {
+      defineSneatSignIn();
+    }
     // The notice is about this visit to the sign-in form: don't replay it
     // when the user comes back to it later.
     this.destroyRef.onDestroy(() =>
@@ -275,6 +296,7 @@ export class AuthPanelComponent implements OnInit {
   }
 
   protected async loginWith(provider: AuthProviderID): Promise<void> {
+    if (this.uiConfig.useWebComponentProviders && this.signingWith()) return;
     this.signingWith.set(provider);
     this.authStateService.dismissSignInFailure();
     markLoginRedirectIntent(this.safeReturnTo());

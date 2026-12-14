@@ -16,11 +16,18 @@
     "@sneat/auth-models": "^0.27.0",
     "@sneat/core": "^0.27.0",
     "@sneat/random": "*",
-    "@sneat/space-services": "^0.27.0"
+    "@sneat/space-services": "^0.27.0",
+    "@angular/platform-browser": ">=22.0.0 <23.0.0"
   },
   "dependencies": {
     "ionicons": "8.1.1",
     "tslib": "2.9.1"
   },
-  "type": "module"
+  "type": "module",
+  "exports": {
+    "./web-component/browser": {
+      "types": "./web-component/sneat-auth-ui-web-component.d.ts",
+      "default": "./browser/main.js"
+    }
+  }
 }
