@@ -1,3 +1,13 @@
+## 0.27.62 (2026-12-14)
+
+### 🩹 Fixes
+
+- Use the shared sign-in Web Component by default in Angular auth panels, with an explicit compatibility setting for the Ionic provider list. ([dd27eb0](https://github.com/sneat-co/sneat-libs/commit/dd27eb0))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.61 (2026-12-14)
 
 ### 🩹 Fixes
