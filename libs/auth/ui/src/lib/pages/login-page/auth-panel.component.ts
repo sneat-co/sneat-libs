@@ -156,6 +156,12 @@ export class AuthPanelComponent implements OnInit {
   protected readonly oauthSigningWith = computed(() =>
     OAUTH_PROVIDER_IDS.find((provider) => provider === this.signingWith()),
   );
+  /** The email form owns its pending UI. Guard only the provider actions while it runs. */
+  protected readonly webOAuthActions = computed(() =>
+    this.signingWith() && !this.oauthSigningWith()
+      ? undefined
+      : this.oauthActions,
+  );
   protected readonly authRecoveryNeeded = signal(false);
   /** A sign-in that did not complete, explained above the sign-in methods. */
   protected readonly signInFailure = signal<ISignInFailure | undefined>(
@@ -290,6 +296,7 @@ export class AuthPanelComponent implements OnInit {
   }
 
   protected async loginWith(provider: AuthProviderID): Promise<void> {
+    if (this.uiConfig.useWebComponentProviders && this.signingWith()) return;
     this.signingWith.set(provider);
     this.authStateService.dismissSignInFailure();
     markLoginRedirectIntent(this.safeReturnTo());

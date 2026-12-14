@@ -86,6 +86,9 @@ export class SignInViewComponent implements OnDestroy {
   protected readonly status = signal('');
   protected readonly error = signal('');
   protected readonly busy = signal<SignInOperation | undefined>(undefined);
+  protected readonly managedEmailInert = computed(
+    () => this.disabled() || this.busy() === 'provider',
+  );
   protected readonly emailInvalid = signal(false);
   protected readonly passwordInvalid = signal(false);
   protected readonly submitLabel = computed(() => submitLabels[this.mode()]);

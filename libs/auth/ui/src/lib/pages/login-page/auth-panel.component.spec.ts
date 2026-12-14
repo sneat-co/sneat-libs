@@ -140,6 +140,43 @@ describe('AuthPanelComponent', () => {
     }
   });
 
+  it('keeps projected email and provider sign-in from competing', async () => {
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: {
+        useWebComponentProviders: true,
+        quickLoginProviders: ['google.com'],
+      },
+    });
+    authStates.next({ status: 'notAuthenticated' });
+    signInWith.mockReturnValue(new Promise(() => undefined));
+    const panel = create();
+    fixture.detectChanges();
+    const widget = (fixture.nativeElement as HTMLElement).querySelector(
+      'sneat-sign-in',
+    );
+    const provider = () =>
+      widget?.shadowRoot?.querySelector<HTMLButtonElement>('.provider');
+    const emailInert = () =>
+      !!widget?.shadowRoot
+        ?.querySelector('slot[name=email-form]')
+        ?.closest('[inert]');
+    await vi.waitFor(() => expect(provider()?.disabled).toBe(false));
+
+    panel['onEmailFormStatusChanged']('emailLink');
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(provider()?.disabled).toBe(true));
+    expect(emailInert()).toBe(false);
+    provider()?.click();
+    expect(signInWith).not.toHaveBeenCalled();
+
+    panel['onEmailFormStatusChanged'](undefined);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(provider()?.disabled).toBe(false));
+    provider()?.click();
+    expect(signInWith).toHaveBeenCalledExactlyOnceWith('google.com');
+    await vi.waitFor(() => expect(emailInert()).toBe(true));
+  });
+
   it('delegates the extracted selection to existing authentication and busy state', async () => {
     authStates.next({ status: 'notAuthenticated' });
     signInWith.mockReturnValue(new Promise(() => undefined));

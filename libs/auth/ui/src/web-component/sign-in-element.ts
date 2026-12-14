@@ -15,6 +15,19 @@ import { sneatSignInStyles } from './sign-in-styles';
 import { SignInViewComponent } from './sign-in-view.component';
 
 const tag = 'sneat-sign-in';
+const controls =
+  'button, input:not([type=hidden]), select, textarea, a[href], [tabindex]';
+
+function focusControl(element: HTMLElement, options: FocusOptions): boolean {
+  if (
+    element.tabIndex < 0 ||
+    element.matches(':disabled, [disabled], [aria-disabled=true]') ||
+    element.closest('[hidden], [inert]')
+  )
+    return false;
+  element.focus(options);
+  return element.matches(':focus');
+}
 
 /** Register the custom element once in the current browser. */
 export function defineSneatSignIn(): void {
@@ -150,16 +163,37 @@ export function defineSneatSignIn(): void {
 
       override focus(options: FocusOptions = {}): void {
         this.#view?.changeDetectorRef.detectChanges();
-        const control = this.#root.querySelector<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled)',
-        );
-        if (control) {
-          control.focus(options);
-        } else if (!this.#view) {
+        if (!this.#view) {
           this.#focusOptions = options;
-        } else {
-          super.focus(options);
+          return;
         }
+        if (
+          Array.from(this.#root.querySelectorAll<HTMLElement>(controls)).some(
+            (control) => focusControl(control, options),
+          )
+        )
+          return;
+
+        const slot = this.#root.querySelector<HTMLSlotElement>(
+          'slot[name=email-form]',
+        );
+        if (slot && !slot.closest('[inert]')) {
+          for (const assigned of slot.assignedElements({ flatten: true })) {
+            if (
+              assigned instanceof HTMLElement &&
+              assigned.matches(controls) &&
+              focusControl(assigned, options)
+            )
+              return;
+            if (
+              Array.from(assigned.querySelectorAll<HTMLElement>(controls)).some(
+                (control) => focusControl(control, options),
+              )
+            )
+              return;
+          }
+        }
+        super.focus(options);
       }
 
       #mount(app: ApplicationRef): void {

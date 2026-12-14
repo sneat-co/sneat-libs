@@ -69,9 +69,9 @@
         [attr.busy-label]="L().signingIn"
         [attr.providers-label]="L().quickLogin"
         [attr.separator-label]="L().or"
-        [disabled]="!!signingWith()"
+        [disabled]="!!oauthSigningWith()"
         [providerLabels]="webOAuthLabels()"
-        [actions]="oauthActions"
+        [actions]="webOAuthActions()"
       >
         <div slot="email-form">
           <ng-container [ngTemplateOutlet]="emailLogin" />

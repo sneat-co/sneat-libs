@@ -20,7 +20,7 @@ async function mount(
   document.body.append(element);
   defineSneatSignIn();
   await vi.waitFor(() =>
-    expect(element.shadowRoot?.querySelector('button')).toBeTruthy(),
+    expect(element.shadowRoot?.querySelector('[role=status]')).toBeTruthy(),
   );
 }
 
@@ -139,9 +139,11 @@ it('validates email and passwords, handles mode changes, and keeps reset account
 });
 
 it('projects managed email, stays safe on disconnect, and remounts cleanly', async () => {
-  const signInWithProvider = vi
-    .fn()
-    .mockRejectedValue({ message: 'private SDK error' });
+  let rejectSignIn!: (reason: unknown) => void;
+  const pending = new Promise((_, reject) => {
+    rejectSignIn = reject;
+  });
+  const signInWithProvider = vi.fn(() => pending);
   await mount(
     '<sneat-sign-in providers="google.com" managed-email><button slot="email-form">Host email flow</button></sneat-sign-in>',
     { signInWithProvider },
@@ -149,12 +151,43 @@ it('projects managed email, stays safe on disconnect, and remounts cleanly', asy
   const slot = find<HTMLSlotElement>('slot[name=email-form]');
   expect(slot.assignedElements()[0].textContent).toBe('Host email flow');
   expect(element.shadowRoot?.querySelector('form')).toBeNull();
+  expect(slot.parentElement?.tagName).toBe('DIV');
+  expect(slot.closest('[inert]')).toBeNull();
   find<HTMLButtonElement>('.provider').click();
-  await vi.waitFor(() =>
-    expect(find('[role=alert]').textContent).toContain('Couldn’t sign you in'),
-  );
+  await vi.waitFor(() => expect(slot.closest('[inert]')).toBeTruthy());
+  rejectSignIn({ message: 'private SDK error' });
+  await vi.waitFor(() => {
+    expect(slot.closest('[inert]')).toBeNull();
+    expect(find('[role=alert]').textContent).toContain('Couldn’t sign you in');
+  });
   expect(find('[role=alert]').textContent).not.toContain('private SDK error');
   element.remove();
   document.body.append(element);
   await vi.waitFor(() => expect(find('[role=alert]').textContent).toBe(''));
 });
+
+it.each([
+  '<input id="email" slot="email-form" type="email">',
+  '<div slot="email-form"><button disabled>Unavailable</button><input id="email" type="email"></div>',
+])(
+  'focuses an assigned email control and respects the disabled slot',
+  async (content) => {
+    await mount(`<sneat-sign-in managed-email>${content}</sneat-sign-in>`, {});
+    const email = element.querySelector<HTMLInputElement>('#email');
+    const launcher = document.createElement('button');
+    element.before(launcher);
+    try {
+      launcher.focus();
+      element.focus();
+      expect(document.activeElement).toBe(email);
+
+      element.disabled = true;
+      launcher.focus();
+      element.focus();
+      expect(document.activeElement).toBe(launcher);
+      expect(find('slot').closest('[inert]')).toBeTruthy();
+    } finally {
+      launcher.remove();
+    }
+  },
+);

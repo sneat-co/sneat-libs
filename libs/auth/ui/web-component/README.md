@@ -54,7 +54,55 @@ SDK functions it already uses. The helper adds the provider parameters and
 returns Firebase results to your private callbacks. The host chooses the
 SDK, initializes the app, and controls persistence and sign-out.
 
-Set `disabled` while the page is transitioning between sessions. Set
+Firebase operations already in flight can finish after the element times out,
+the user stops waiting, or the element disconnects. The adapter returns the
+raw Firebase promise. For an in-memory operator session, serialize attempts
+outside the element and check the signal before advancing the site session.
+Clean up a late result only while it is still the session you own.
+
+```js
+import { createFirebaseSignInActions } from '@sneat/auth-ui/web-component/firebase';
+import { signOut } from 'firebase/auth';
+import {
+  auth,
+  firebaseSdk,
+  checkOperatorAccess,
+  openDashboard,
+} from './site-auth.js';
+
+const firebaseActions = createFirebaseSignInActions(auth, firebaseSdk);
+let pending = false;
+form.actions = {
+  async signInWithProvider(id, signal) {
+    if (pending) throw new Error('A sign-in attempt is still pending.');
+    pending = true;
+    try {
+      const { user } = await firebaseActions.signInWithProvider(id);
+      let accepted = false;
+      try {
+        signal.throwIfAborted();
+        const operator = await checkOperatorAccess(user, signal);
+        signal.throwIfAborted();
+        accepted = true;
+        openDashboard(operator);
+      } finally {
+        if (!accepted && auth.currentUser === user) await signOut(auth);
+      }
+    } finally {
+      pending = false;
+    }
+  },
+};
+```
+
+Keep the pending flag in the site session controller so it survives a remount.
+Share the guard across authentication methods that use the same Firebase
+instance. If a Firebase auth observer drives navigation, gate it until the
+host accepts the result. Mark the result accepted before navigating because
+successful navigation can disconnect the element.
+
+Set `disabled` while the page is transitioning between sessions. Managed email
+controls are also inert during a provider attempt. Set
 `providerLabels` to override the default provider button text with localized
 strings. The element’s `focus()` method moves focus to the first enabled
 control.
