@@ -12,11 +12,13 @@ function find<E extends HTMLElement>(selector: string): E {
 async function mount(
   markup: string,
   actions: SneatSignInActions,
+  configure?: (element: SneatSignInElement) => void,
 ): Promise<void> {
   const parent = document.createElement('div');
   parent.innerHTML = markup;
   element = parent.firstElementChild as SneatSignInElement;
   element.actions = actions;
+  configure?.(element);
   document.body.append(element);
   defineSneatSignIn();
   await vi.waitFor(() =>
@@ -37,6 +39,160 @@ function setInput(name: string, value: string): void {
 }
 
 afterEach(() => element?.remove());
+
+it('localizes a signup form, including field feedback and upgrades of host overrides', async () => {
+  const signUpWithEmail = vi.fn().mockResolvedValue(undefined);
+  await mount(
+    '<sneat-sign-in lang="ru-RU" providers="google.com" initial-mode="sign-up" email></sneat-sign-in>',
+    { signUpWithEmail },
+    (widget) => {
+      widget.labels = { email: 'Рабочая почта' };
+      widget.initialEmail = 'member@example.com';
+    },
+  );
+  expect(find('label[for=email]').textContent).toBe('Рабочая почта');
+  expect(find<HTMLInputElement>('[name=email]').value).toBe(
+    'member@example.com',
+  );
+  expect(find('.provider').textContent?.trim()).toBe('Войти через Google');
+  expect(find('.submit').textContent?.trim()).toBe('Создать аккаунт');
+  const password = find<HTMLInputElement>('[name=password]');
+  expect(password.getAttribute('autocomplete')).toBe('new-password');
+  expect(password.getAttribute('aria-describedby')).toBe('password-hint');
+
+  submit();
+  await vi.waitFor(() =>
+    expect(find('#password-error').textContent).toContain(
+      'не менее 6 символов',
+    ),
+  );
+  expect(password.getAttribute('aria-describedby')).toBe('password-error');
+  expect(password.getAttribute('aria-invalid')).toBe('true');
+  expect(element.shadowRoot?.activeElement).toBe(password);
+  expect(signUpWithEmail).not.toHaveBeenCalled();
+  element.lang = 'unknown';
+  await vi.waitFor(() =>
+    expect(find('#password-error').textContent).toContain(
+      'at least 6 characters',
+    ),
+  );
+  expect(find('label[for=email]').textContent).toBe('Рабочая почта');
+
+  setInput('password', 'longer');
+  submit();
+  expect(signUpWithEmail).toHaveBeenCalledExactlyOnceWith(
+    'member@example.com',
+    'longer',
+    expect.any(AbortSignal),
+  );
+});
+
+it('inherits the page language and preserves the per-provider label override', async () => {
+  const previous = document.documentElement.lang;
+  document.documentElement.lang = 'fr';
+  try {
+    await mount(
+      '<sneat-sign-in providers="google.com,github.com"></sneat-sign-in>',
+      { signInWithProvider: vi.fn() },
+      (widget) => {
+        widget.labels = { providerButton: 'Continuer avec {provider}' };
+        widget.providerLabels = { 'google.com': 'Google Workspace' };
+      },
+    );
+    expect(find('[data-provider="google.com"]').textContent?.trim()).toBe(
+      'Google Workspace',
+    );
+    expect(find('[data-provider="github.com"]').textContent?.trim()).toBe(
+      'Continuer avec GitHub',
+    );
+    expect(find('[role=group]').getAttribute('aria-label')).toBe(
+      'Modes de connexion',
+    );
+  } finally {
+    document.documentElement.lang = previous;
+  }
+});
+
+it('offers a passwordless request only when configured and shows an account-neutral confirmation', async () => {
+  const signInWithEmail = vi.fn();
+  const requestEmailSignInLink = vi.fn().mockRejectedValue({
+    code: 'auth/user-not-found',
+    message: 'private SDK payload',
+  });
+  await mount('<sneat-sign-in email></sneat-sign-in>', { signInWithEmail });
+  expect(element.shadowRoot?.querySelector('.links button')).toBeNull();
+
+  element.actions = { signInWithEmail, requestEmailSignInLink };
+  await vi.waitFor(() =>
+    expect(find('.links button').textContent?.trim()).toBe(
+      'Get a sign-in link',
+    ),
+  );
+  setInput('email', 'member@example.com');
+  find<HTMLButtonElement>('.links button').click();
+  await vi.waitFor(() =>
+    expect(find('.submit').textContent?.trim()).toBe('Send sign-in link'),
+  );
+  expect(element.shadowRoot?.querySelector('[name=password]')).toBeNull();
+  expect(element.shadowRoot?.activeElement).toBe(find('[name=email]'));
+  submit();
+  await vi.waitFor(() =>
+    expect(find('[role=status]').textContent).toContain(
+      'you’ll receive a sign-in link',
+    ),
+  );
+  expect(requestEmailSignInLink).toHaveBeenCalledExactlyOnceWith(
+    'member@example.com',
+    expect.any(AbortSignal),
+  );
+  expect(signInWithEmail).not.toHaveBeenCalled();
+  expect(element.shadowRoot?.textContent).not.toContain('private SDK payload');
+});
+
+it('completes email links only on the explicit callback form and handles an expired link safely', async () => {
+  const completeEmailSignInLink = vi
+    .fn()
+    .mockRejectedValueOnce({
+      code: 'auth/expired-action-code',
+      message: 'private link token',
+    })
+    .mockResolvedValueOnce(undefined);
+  await mount(
+    '<sneat-sign-in email lang="ru" initial-mode="complete-email-link"></sneat-sign-in>',
+    { completeEmailSignInLink },
+  );
+  expect(completeEmailSignInLink).not.toHaveBeenCalled();
+  expect(
+    element.shadowRoot?.querySelector('[name=password], .links button'),
+  ).toBeNull();
+  expect(find('.submit').textContent?.trim()).toBe('Войти по ссылке из письма');
+  submit();
+  await vi.waitFor(() =>
+    expect(find('#email-error').textContent).toContain('действительный адрес'),
+  );
+  expect(find('[name=email]').getAttribute('aria-describedby')).toBe(
+    'email-error',
+  );
+  expect(completeEmailSignInLink).not.toHaveBeenCalled();
+
+  setInput('email', 'member@example.com');
+  submit();
+  await vi.waitFor(() =>
+    expect(find('[role=alert]').textContent).toContain(
+      'срок действия ссылки истёк',
+    ),
+  );
+  expect(element.shadowRoot?.textContent).not.toContain('private link token');
+  submit();
+  await vi.waitFor(() =>
+    expect(find<HTMLInputElement>('[name=email]').value).toBe(''),
+  );
+  expect(completeEmailSignInLink).toHaveBeenLastCalledWith(
+    'member@example.com',
+    expect.any(AbortSignal),
+  );
+  expect(completeEmailSignInLink).toHaveBeenCalledTimes(2);
+});
 
 it('filters and orders providers, guards concurrent calls, and permits cancellation', async () => {
   const signInWithProvider = vi.fn(() => new Promise<never>(() => undefined));

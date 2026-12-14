@@ -1,3 +1,5 @@
+import type { SneatSignInLabels } from './sign-in-labels';
+
 export const OAUTH_PROVIDER_IDS = [
   'google.com',
   'apple.com',
@@ -5,6 +7,9 @@ export const OAUTH_PROVIDER_IDS = [
   'facebook.com',
   'github.com',
 ] as const;
+
+export type SneatSignInInitialMode =
+  'sign-in' | 'sign-up' | 'request-email-link' | 'complete-email-link';
 
 export type OAuthProviderId = (typeof OAUTH_PROVIDER_IDS)[number];
 export type OAuthProviderLabels = Readonly<
@@ -31,11 +36,21 @@ export interface SneatSignInActions {
     email: string,
     signal: AbortSignal,
   ) => Promise<unknown>;
+  readonly requestEmailSignInLink?: (
+    email: string,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+  readonly completeEmailSignInLink?: (
+    email: string,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
 }
 
 export interface SneatSignInElement extends HTMLElement {
   actions?: SneatSignInActions;
   providerLabels: OAuthProviderLabels;
+  labels?: Partial<SneatSignInLabels>;
+  initialEmail?: string;
   disabled: boolean;
 }
 

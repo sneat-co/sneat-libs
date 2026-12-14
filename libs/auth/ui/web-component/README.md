@@ -40,6 +40,54 @@ form or its wrapper. Angular applications can import the regular
 `@sneat/auth-ui/web-component` entry. `AuthPanelComponent` uses this layout
 when its `useWebComponentProviders` option is enabled.
 
+### Language and starting form
+
+Set `lang` on the element to choose English (`en`), Spanish (`es`), German
+(`de`), French (`fr`), Brazilian Portuguese (`pt-BR`), or Russian (`ru`). The
+widget reads its page or enclosing `lang` at mount and uses English when the
+language is unsupported. Setting `element.lang` updates the visible text,
+including validation, progress, and existing error feedback. `element.labels`
+accepts a `Partial<SneatSignInLabels>` with plain text overrides. The
+`providerButton` label uses `{provider}` for the brand name, and the existing
+`providerLabels` property can override individual provider buttons.
+
+With `email`, set `initial-mode="sign-up"` to open account creation. The
+default is `sign-in`. The starting mode takes effect when the element mounts.
+Set `element.initialEmail` to prefill the editable address from the host’s
+existing state. The element keeps entered addresses in the form for the
+current interaction.
+
+### Passwordless email links
+
+The host supplies link actions just as it supplies password actions. Assign
+`requestEmailSignInLink(email, signal)` to reveal **Get a sign-in link** on the
+email sign-in form. For an email-link-only entry page, use `email` and
+`initial-mode="request-email-link"`. Send the request through the site’s
+configured service and supply its validated callback URL. The form confirms
+the request with the same wording for every address.
+
+On the callback route, verify the action link in the host and pass it to the
+host’s authentication client. Mount a separate email-only element to finish
+sign-in. For a fresh browser, let the user type the address that received the
+link. A host-provided prefill can come from its existing session state.
+
+```html
+<sneat-sign-in email initial-mode="complete-email-link"></sneat-sign-in>
+```
+
+```js
+import { defineSneatSignIn } from '@sneat/auth-ui/web-component/browser';
+import { completeEmailSignInLink } from './site-auth.js';
+
+defineSneatSignIn();
+document.querySelector('sneat-sign-in').actions = { completeEmailSignInLink };
+```
+
+The host owns the action-link URL, session, and post-sign-in destination. Use
+the address entered in the form or a host-owned prefill. Keep the action link
+in the host callback’s scope. If it has expired, give users a way back to the
+site’s request screen.
+
 Each callback receives a trailing `AbortSignal`. Use `cancelable` to give users
 **Stop waiting** and cap the wait at 120 seconds for a provider popup and 25
 seconds for email. On cancellation, the callback still owns its SDK and any
@@ -47,6 +95,8 @@ late session result. Check the signal before advancing the host session.
 Rejected Firebase error codes map to safe copy. Authentication data stays in
 callbacks, and the element announces a generic password reset confirmation.
 Place signup-specific copy in `slot="signup-note"`.
+
+### Firebase and cancellation
 
 For Firebase, import `createFirebaseSignInActions` from
 `@sneat/auth-ui/web-component/firebase`. Pass your initialized `Auth` and the
@@ -100,6 +150,8 @@ Share the guard across authentication methods that use the same Firebase
 instance. If a Firebase auth observer drives navigation, gate it until the
 host accepts the result. Mark the result accepted before navigating because
 successful navigation can disconnect the element.
+
+### Focus and appearance
 
 Set `disabled` while the page is transitioning between sessions. Managed email
 controls are also inert during a provider attempt. Set

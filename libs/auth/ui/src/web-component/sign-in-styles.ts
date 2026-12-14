@@ -72,10 +72,10 @@ export const sneatSignInStyles = `
     color: var(--sneat-sign-in-muted, inherit);
     font-size: .9em;
   }
-  .hint, .status, .error { margin: 0; }
+  .hint, .status, .error, .field-error { margin: 0; }
   .status:not(:empty), .error:not(:empty) { margin-block-start: .65rem; }
-  .error { color: var(--sneat-sign-in-danger, #b52731); }
+  .error, .field-error { color: var(--sneat-sign-in-danger, #b52731); }
   @media (prefers-color-scheme: dark) {
-    .error { color: var(--sneat-sign-in-danger, #ff9a9e); }
+    .error, .field-error { color: var(--sneat-sign-in-danger, #ff9a9e); }
   }
 `;
