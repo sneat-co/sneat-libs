@@ -2,7 +2,8 @@ import { addIcons } from 'ionicons';
 import { businessOutline } from 'ionicons/icons';
 import { AuthProviderButtonsComponent } from '@sneat/auth-ui/provider-buttons';
 import { NgTemplateOutlet } from '@angular/common';
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { Capacitor } from '@capacitor/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
   IPendingCredentialLink,
@@ -14,6 +15,7 @@ import {
 } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
 import { BehaviorSubject, Subject } from 'rxjs';
+import { AUTH_UI_LABELS, AUTH_UI_LABELS_RU } from '../../i18n/auth-ui-labels';
 import { AUTH_PANEL_UI_CONFIG } from './auth-panel-ui-config';
 import { AuthPanelComponent } from './auth-panel.component';
 
@@ -98,27 +100,49 @@ describe('AuthPanelComponent', () => {
     return fixture.componentInstance;
   }
 
-  it('preserves the default header and providers', () => {
+  function widget() {
+    return (fixture.nativeElement as HTMLElement).querySelector(
+      'sneat-sign-in',
+    );
+  }
+
+  function providerButtons(): HTMLButtonElement[] {
+    return Array.from(
+      widget()?.shadowRoot?.querySelectorAll<HTMLButtonElement>('.provider') ??
+        [],
+    );
+  }
+
+  it('renders the Web Component and managed email by default', async () => {
     authStates.next({ status: 'notAuthenticated' });
     create();
     fixture.detectChanges();
-    const text = fixture.nativeElement.innerHTML;
-    expect(text).toContain('Quick login');
-    for (const provider of [
-      'Google',
-      'Microsoft',
-      'GitHub',
-      'Apple',
-      'Facebook',
-    ]) {
-      expect(text).toContain(`Login with ${provider}`);
-    }
+    expect(fixture.nativeElement.textContent).toContain('Quick login');
+    expect(
+      fixture.nativeElement.querySelector('sneat-auth-provider-buttons'),
+    ).toBeNull();
     expect(
       fixture.nativeElement.querySelector('sneat-login-with-telegram'),
     ).not.toBeNull();
+    await vi.waitFor(() => expect(providerButtons()).toHaveLength(5));
+    expect(
+      providerButtons().map((button) => button.textContent?.trim()),
+    ).toEqual([
+      'Sign in with Google',
+      'Sign in with Apple',
+      'Sign in with Microsoft',
+      'Sign in with Facebook',
+      'Sign in with GitHub',
+    ]);
+    expect(
+      widget()
+        ?.shadowRoot?.querySelector<HTMLSlotElement>('slot[name=email-form]')
+        ?.assignedElements()[0]
+        .querySelector('sneat-email-login-form'),
+    ).not.toBeNull();
   });
 
-  it('applies a website provider allowlist and hidden header', () => {
+  it('uses the Web Component with a partial config and applies the allowlist', async () => {
     TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
       useValue: {
         showQuickLoginHeader: false,
@@ -128,22 +152,87 @@ describe('AuthPanelComponent', () => {
     authStates.next({ status: 'notAuthenticated' });
     create();
     fixture.detectChanges();
-    const text = fixture.nativeElement.innerHTML;
-    expect(text).not.toContain('Quick login');
-    expect(text).not.toContain('Login with Apple');
-    expect(text).not.toContain('Login with Facebook');
+    expect(fixture.nativeElement.textContent).not.toContain('Quick login');
     expect(
       fixture.nativeElement.querySelector('sneat-login-with-telegram'),
     ).toBeNull();
-    for (const provider of ['Google', 'Microsoft', 'GitHub']) {
-      expect(text).toContain(`Login with ${provider}`);
+    await vi.waitFor(() => expect(providerButtons()).toHaveLength(3));
+    expect(
+      providerButtons().map((button) => button.dataset['provider']),
+    ).toEqual(['google.com', 'microsoft.com', 'github.com']);
+  });
+
+  it('localizes the default widget and keeps the Angular label overrides', async () => {
+    const labels = signal(AUTH_UI_LABELS_RU);
+    TestBed.overrideProvider(AUTH_UI_LABELS, { useValue: labels });
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: { quickLoginProviders: ['github.com'] },
+    });
+    authStates.next({ status: 'notAuthenticated' });
+    create();
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(providerButtons()).toHaveLength(1));
+    expect(widget()?.lang).toBe('ru');
+    expect(providerButtons()[0].textContent?.trim()).toBe(
+      AUTH_UI_LABELS_RU.loginWith('GitHub'),
+    );
+    expect(
+      widget()
+        ?.shadowRoot?.querySelector('[role=group]')
+        ?.getAttribute('aria-label'),
+    ).toBe(AUTH_UI_LABELS_RU.quickLogin);
+
+    labels.update((current) => ({
+      ...current,
+      loginWith: (provider) => `Git ${provider}`,
+    }));
+    fixture.detectChanges();
+    await vi.waitFor(() =>
+      expect(providerButtons()[0].textContent?.trim()).toBe('Git GitHub'),
+    );
+  });
+
+  it('keeps Telegram visible with its heading when the browser allowlist contains only Telegram', async () => {
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: { quickLoginProviders: ['telegram'] },
+    });
+    authStates.next({ status: 'notAuthenticated' });
+    create();
+    fixture.detectChanges();
+    await vi.waitFor(() =>
+      expect(widget()?.shadowRoot?.querySelector('slot')).toBeTruthy(),
+    );
+    expect(providerButtons()).toHaveLength(0);
+    expect(fixture.nativeElement.textContent).toContain('Quick login');
+    expect(
+      fixture.nativeElement.querySelector('sneat-login-with-telegram'),
+    ).not.toBeNull();
+  });
+
+  it('keeps allowed OAuth controls and hides Telegram on native platforms', async () => {
+    const native = vi
+      .spyOn(Capacitor, 'isNativePlatform')
+      .mockReturnValue(true);
+    try {
+      TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+        useValue: { quickLoginProviders: ['apple.com', 'telegram'] },
+      });
+      authStates.next({ status: 'notAuthenticated' });
+      create();
+      fixture.detectChanges();
+      await vi.waitFor(() => expect(providerButtons()).toHaveLength(1));
+      expect(providerButtons()[0].dataset['provider']).toBe('apple.com');
+      expect(
+        fixture.nativeElement.querySelector('sneat-login-with-telegram'),
+      ).toBeNull();
+    } finally {
+      native.mockRestore();
     }
   });
 
   it('keeps projected email and provider sign-in from competing', async () => {
     TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
       useValue: {
-        useWebComponentProviders: true,
         quickLoginProviders: ['google.com'],
       },
     });
@@ -225,11 +314,15 @@ describe('AuthPanelComponent', () => {
     expect(widget?.shadowRoot?.activeElement).toBe(provider());
   });
 
-  it('delegates the extracted selection to existing authentication and busy state', async () => {
+  it('keeps the Ionic provider layout and busy state when explicitly opted out', async () => {
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: { useWebComponentProviders: false },
+    });
     authStates.next({ status: 'notAuthenticated' });
     signInWith.mockReturnValue(new Promise(() => undefined));
     create();
     fixture.detectChanges();
+    expect(widget()).toBeNull();
     const google = fixture.nativeElement.querySelector(
       '[data-provider="google.com"]',
     ) as HTMLElement;
@@ -276,14 +369,21 @@ describe('AuthPanelComponent', () => {
     );
   });
 
-  it('hides the quick login card for an empty allowlist', () => {
+  it('renders managed email with no quick login options for an empty allowlist', async () => {
     TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
       useValue: { quickLoginProviders: [] },
     });
     authStates.next({ status: 'notAuthenticated' });
     create();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('ion-card')).toBeNull();
+    await vi.waitFor(() =>
+      expect(widget()?.shadowRoot?.querySelector('slot')).toBeTruthy(),
+    );
+    expect(providerButtons()).toHaveLength(0);
+    expect(fixture.nativeElement.textContent).not.toContain('Quick login');
+    expect(
+      fixture.nativeElement.querySelector('sneat-login-with-telegram'),
+    ).toBeNull();
     expect(
       fixture.nativeElement.querySelector('sneat-email-login-form'),
     ).not.toBeNull();
@@ -558,10 +658,12 @@ describe('AuthPanelComponent', () => {
     fixture.detectChanges();
 
     expect(signInWith).toHaveBeenCalledWith('google.com');
-    expect(fixture.nativeElement.querySelector('ion-item')).not.toBeNull();
+    await vi.waitFor(() => expect(providerButtons()).toHaveLength(5));
     expect(
-      fixture.nativeElement.querySelector('ion-item[disabled]'),
-    ).toBeNull();
+      providerButtons().every(
+        (button) => !button.disabled && !button.hasAttribute('aria-disabled'),
+      ),
+    ).toBe(true);
   });
 
   it('keeps a bounded redirect intent while provider auth is pending', async () => {
@@ -604,13 +706,22 @@ describe('AuthPanelComponent', () => {
       pendingCredentialLinkChanges.next(githubLink);
       throw accountExists;
     });
-    const component = create();
+    authStates.next({ status: 'notAuthenticated' });
+    create();
     fixture.detectChanges();
-
-    await (
-      component as unknown as { loginWith(provider: string): Promise<void> }
-    ).loginWith('github.com');
-    fixture.detectChanges();
+    const github = () =>
+      providerButtons().find(
+        (button) => button.dataset['provider'] === 'github.com',
+      );
+    await vi.waitFor(() => expect(github()).toBeTruthy());
+    github()?.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain(
+        "we'll connect GitHub to it automatically",
+      );
+    });
+    expect(signInWith).toHaveBeenCalledExactlyOnceWith('github.com');
 
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('me@example.com already has an account.');
@@ -618,11 +729,14 @@ describe('AuthPanelComponent', () => {
     expect(
       fixture.nativeElement.querySelector('[role="alert"] p b')?.textContent,
     ).toBe('me@example.com');
-    expect(text).toContain("we'll connect GitHub to it automatically");
     expect(logError).not.toHaveBeenCalled();
-    expect(
-      fixture.nativeElement.querySelector('ion-item[disabled]'),
-    ).toBeNull();
+    await vi.waitFor(() => {
+      expect(providerButtons()).toHaveLength(5);
+      for (const button of providerButtons()) {
+        expect(button.disabled).toBe(false);
+        expect(button.hasAttribute('aria-disabled')).toBe(false);
+      }
+    });
   });
 
   it('does not promise automatic linking when no credential could be kept', async () => {

@@ -38,7 +38,9 @@ email input, login, account creation, and password reset. To use an existing
 Angular email flow, use `managed-email` and set `slot="email-form"` on the
 form or its wrapper. Angular applications can import the regular
 `@sneat/auth-ui/web-component` entry. `AuthPanelComponent` uses this layout
-when its `useWebComponentProviders` option is enabled.
+by default, including when a site supplies a partial `AUTH_PANEL_UI_CONFIG`.
+Set `useWebComponentProviders: false` to use the Ionic provider list. Both
+layouts use the same Angular email form and authentication service.
 
 ### Language and starting form
 

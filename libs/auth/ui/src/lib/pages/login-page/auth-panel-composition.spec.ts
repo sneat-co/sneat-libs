@@ -79,21 +79,29 @@ describe('AuthPanelComponent composition', () => {
     }).compileComponents();
 
     const fixture = TestBed.createComponent(AuthPanelComponent);
-    fixture.componentRef.setInput('initialMode', 'sign-in');
+    fixture.componentRef.setInput('initialMode', 'sign-up');
     fixture.detectChanges();
 
-    expect(
-      fixture.nativeElement.querySelector('sneat-email-login-form'),
-    ).not.toBeNull();
+    const element = fixture.nativeElement as HTMLElement;
+    const widget = element.querySelector('sneat-sign-in');
+    await vi.waitFor(() =>
+      expect(widget?.shadowRoot?.querySelector('.provider')).toBeTruthy(),
+    );
+    const slot = widget?.shadowRoot?.querySelector<HTMLSlotElement>(
+      'slot[name=email-form]',
+    );
+    const email = element.querySelector('sneat-email-login-form');
+    expect(email).not.toBeNull();
+    expect(slot?.assignedElements()[0].contains(email)).toBe(true);
     expect(
       fixture.nativeElement.querySelector('sneat-login-with-telegram'),
     ).not.toBeNull();
     const emailForm = fixture.debugElement.query(
       (element) => element.componentInstance instanceof EmailLoginFormComponent,
     ).componentInstance as EmailLoginFormComponent;
-    expect(
-      (emailForm as unknown as { sign: () => 'in' | 'up' }).sign(),
-    ).toBe('in');
+    expect((emailForm as unknown as { sign: () => 'in' | 'up' }).sign()).toBe(
+      'up',
+    );
     fixture.destroy();
     TestBed.resetTestingModule();
   });

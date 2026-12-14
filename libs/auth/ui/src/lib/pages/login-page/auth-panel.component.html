@@ -58,13 +58,14 @@
         (loggedIn)="onLoggedIn($event)"
       />
     </ng-template>
-    @if (uiConfig.useWebComponentProviders) {
+    @if (useWebComponentProviders) {
       @if (oauthProviders.length && uiConfig.showQuickLoginHeader !== false) {
         <h2 class="ion-text-center">{{ L().quickLogin }}</h2>
       }
       <sneat-sign-in
         class="ion-padding-horizontal"
         managed-email
+        [attr.lang]="L().lang"
         [attr.providers]="oauthProviderAttribute"
         [attr.busy-label]="L().signingIn"
         [attr.providers-label]="L().quickLogin"
@@ -77,7 +78,12 @@
           <ng-container [ngTemplateOutlet]="emailLogin" />
         </div>
       </sneat-sign-in>
-      @if (!isNativePlatform && providerVisible('telegram')) {
+      @if (showTelegram) {
+        @if (
+          !oauthProviders.length && uiConfig.showQuickLoginHeader !== false
+        ) {
+          <h2 class="ion-text-center">{{ L().quickLogin }}</h2>
+        }
         <div class="ion-padding ion-text-center">
           <sneat-login-with-telegram />
         </div>
@@ -101,7 +107,9 @@
       </div>
     }
 
-    @if (!uiConfig.useWebComponentProviders && uiConfig.quickLoginProviders?.length !== 0) {
+    @if (
+      !useWebComponentProviders && uiConfig.quickLoginProviders?.length !== 0
+    ) {
       <ion-card>
         @if (uiConfig.showQuickLoginHeader !== false) {
           <ion-item-divider color="light">
@@ -114,7 +122,7 @@
           </ion-item-divider>
         }
         <ion-grid class="ion-grid-layout">
-          @if (!isNativePlatform && providerVisible('telegram')) {
+          @if (showTelegram) {
             <ion-row>
               <ion-col>
                 <div class="ion-padding" style="text-align: center">

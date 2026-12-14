@@ -107,6 +107,8 @@ const OAUTH_PROVIDER_NAMES: Readonly<Record<OAuthProviderId, string>> = {
 })
 export class AuthPanelComponent implements OnInit {
   protected readonly uiConfig = inject(AUTH_PANEL_UI_CONFIG);
+  protected readonly useWebComponentProviders =
+    this.uiConfig.useWebComponentProviders !== false;
   protected readonly L = inject(AUTH_UI_LABELS);
   protected providerVisible(provider: AuthProviderID | 'telegram'): boolean {
     return this.uiConfig.quickLoginProviders?.includes(provider) ?? true;
@@ -187,7 +189,8 @@ export class AuthPanelComponent implements OnInit {
   protected readonly recordState = signal<
     'signed-out' | 'loading' | 'ready' | 'failed'
   >('loading');
-  protected readonly isNativePlatform = Capacitor.isNativePlatform();
+  protected readonly showTelegram =
+    !Capacitor.isNativePlatform() && this.providerVisible('telegram');
   protected readonly safeReturnTo = computed(() =>
     safeAuthReturnPath(this.returnTo()),
   );
@@ -202,7 +205,7 @@ export class AuthPanelComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
-    if (this.uiConfig.useWebComponentProviders) {
+    if (this.useWebComponentProviders) {
       defineSneatSignIn();
     }
     // The notice is about this visit to the sign-in form: don't replay it
@@ -296,7 +299,7 @@ export class AuthPanelComponent implements OnInit {
   }
 
   protected async loginWith(provider: AuthProviderID): Promise<void> {
-    if (this.uiConfig.useWebComponentProviders && this.signingWith()) return;
+    if (this.useWebComponentProviders && this.signingWith()) return;
     this.signingWith.set(provider);
     this.authStateService.dismissSignInFailure();
     markLoginRedirectIntent(this.safeReturnTo());
