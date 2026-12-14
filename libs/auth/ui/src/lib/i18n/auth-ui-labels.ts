@@ -97,6 +97,8 @@ export interface IAuthUiLabels {
   // Email-link page
   readonly emailLinkTitle: string;
   readonly emailLinkRetype: string;
+  readonly emailLinkSignInFailed?: string;
+  readonly emailLinkNavigationFailed?: string;
 
   // Telegram
   readonly telegramLogIn: string;
@@ -190,6 +192,10 @@ export const AUTH_UI_LABELS_EN: IAuthUiLabels = {
   emailLinkTitle: 'Signing in with email link',
   emailLinkRetype:
     'Welcome to our app! For your safety please re-type your email address to sign-in.',
+  emailLinkSignInFailed:
+    'Check your email address and try again. If the link has expired, request a new one.',
+  emailLinkNavigationFailed:
+    'You’re signed in. Try opening your destination again.',
   telegramLogIn: 'Log in with Telegram',
   telegramUnreachable:
     "Telegram login is unavailable: we couldn't reach the sign-in server (network or site configuration problem). Please use another method or try again later.",
@@ -278,6 +284,10 @@ export const AUTH_UI_LABELS_ES: IAuthUiLabels = {
   emailLinkTitle: 'Acceso con enlace por correo',
   emailLinkRetype:
     '¡Te damos la bienvenida! Por tu seguridad, vuelve a escribir tu correo electrónico para iniciar sesión.',
+  emailLinkSignInFailed:
+    'Comprueba tu dirección de correo y vuelve a intentarlo. Si el enlace ha caducado, solicita uno nuevo.',
+  emailLinkNavigationFailed:
+    'Has iniciado sesión. Intenta abrir la página de nuevo.',
   telegramLogIn: 'Iniciar sesión con Telegram',
   telegramUnreachable:
     'El acceso con Telegram no está disponible: no pudimos conectar con el servidor de inicio de sesión (problema de red o de configuración del sitio). Usa otro método o inténtalo más tarde.',
@@ -366,6 +376,10 @@ export const AUTH_UI_LABELS_DE: IAuthUiLabels = {
   emailLinkTitle: 'Anmeldung per E-Mail-Link',
   emailLinkRetype:
     'Willkommen! Gib zu deiner Sicherheit deine E-Mail-Adresse noch einmal ein, um dich anzumelden.',
+  emailLinkSignInFailed:
+    'Prüfe deine E-Mail-Adresse und versuche es erneut. Falls der Link abgelaufen ist, fordere einen neuen an.',
+  emailLinkNavigationFailed:
+    'Du bist angemeldet. Versuche erneut, die Zielseite zu öffnen.',
   telegramLogIn: 'Mit Telegram anmelden',
   telegramUnreachable:
     'Die Telegram-Anmeldung ist nicht verfügbar: Der Anmeldeserver ist nicht erreichbar (Netzwerk- oder Konfigurationsproblem). Nutze eine andere Methode oder versuch es später noch einmal.',
@@ -454,6 +468,10 @@ export const AUTH_UI_LABELS_FR: IAuthUiLabels = {
   emailLinkTitle: 'Connexion par lien e-mail',
   emailLinkRetype:
     'Bienvenue ! Pour votre sécurité, saisissez à nouveau votre adresse e-mail pour vous connecter.',
+  emailLinkSignInFailed:
+    'Vérifiez votre adresse e-mail et réessayez. Si le lien a expiré, demandez-en un nouveau.',
+  emailLinkNavigationFailed:
+    'Vous êtes connecté. Réessayez d’ouvrir la page de destination.',
   telegramLogIn: 'Se connecter avec Telegram',
   telegramUnreachable:
     'La connexion Telegram est indisponible : impossible de joindre le serveur de connexion (problème de réseau ou de configuration du site). Utilisez une autre méthode ou réessayez plus tard.',
@@ -542,6 +560,10 @@ export const AUTH_UI_LABELS_PT_BR: IAuthUiLabels = {
   emailLinkTitle: 'Entrando com link por e-mail',
   emailLinkRetype:
     'Boas-vindas! Para sua segurança, digite seu e-mail de novo para entrar.',
+  emailLinkSignInFailed:
+    'Confira seu endereço de e-mail e tente novamente. Se o link tiver expirado, solicite um novo.',
+  emailLinkNavigationFailed:
+    'Você entrou na sua conta. Tente abrir a página de destino novamente.',
   telegramLogIn: 'Entrar com o Telegram',
   telegramUnreachable:
     'O login com Telegram não está disponível: não conseguimos acessar o servidor de login (problema de rede ou de configuração do site). Use outro método ou tente mais tarde.',
@@ -629,6 +651,10 @@ export const AUTH_UI_LABELS_RU: IAuthUiLabels = {
   emailLinkTitle: 'Вход по ссылке из письма',
   emailLinkRetype:
     'Добро пожаловать! В целях безопасности введите адрес эл. почты ещё раз, чтобы войти.',
+  emailLinkSignInFailed:
+    'Проверьте адрес электронной почты и попробуйте снова. Если срок действия ссылки истёк, запросите новую.',
+  emailLinkNavigationFailed:
+    'Вы вошли в аккаунт. Попробуйте снова открыть нужную страницу.',
   telegramLogIn: 'Войти через Telegram',
   telegramUnreachable:
     'Вход через Telegram недоступен: не удалось связаться с сервером входа (проблема с сетью или настройками сайта). Выберите другой способ или попробуйте позже.',

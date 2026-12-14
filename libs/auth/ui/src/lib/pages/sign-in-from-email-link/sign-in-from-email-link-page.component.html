@@ -8,28 +8,68 @@
 </ion-header>
 <ion-content>
   <ion-card>
-    @if (!emailFromStorage()) {
-      <p>{{ L().emailLinkRetype }}</p>
-    }
-    <ion-item>
-      <ion-icon name="mail-outline" slot="start" />
-      <ion-input
-        [label]="L().email"
-        [required]="true"
-        [readonly]="isSigning()"
-        [value]="email()"
-        [disabled]="emailFromStorage() || isSigning()"
-      />
-    </ion-item>
-
-    <ion-button [disabled]="isSigning()" (click)="signIn()">
-      <ion-label>
-        @if (isSigning()) {
-          {{ L().signingIn }}
-        } @else {
-          {{ L().signIn }}
+    <ion-card-content>
+      @switch (phase()) {
+        @case ('navigating') {
+          <p role="status">{{ L().signingIn }}</p>
         }
-      </ion-label>
-    </ion-button>
+        @case ('navigation-failed') {
+          <ion-text color="danger">
+            <p role="alert">
+              {{
+                L().emailLinkNavigationFailed ??
+                  defaultLabels.emailLinkNavigationFailed
+              }}
+            </p>
+          </ion-text>
+          <ion-button (click)="continueToDestination()">{{
+            L().tryAgain
+          }}</ion-button>
+        }
+        @default {
+          @if (!emailFromStorage()) {
+            <p>{{ L().emailLinkRetype }}</p>
+          }
+          <form (submit)="$event.preventDefault(); signIn()">
+            <ion-item>
+              <ion-input
+                name="email"
+                type="email"
+                autocomplete="email"
+                autocapitalize="off"
+                [label]="L().email"
+                labelPlacement="stacked"
+                [required]="true"
+                [value]="email()"
+                [disabled]="phase() === 'signing'"
+                (ionInput)="updateEmail($event.detail.value)"
+              />
+            </ion-item>
+            @if (signInFailed()) {
+              <ion-text color="danger">
+                <p role="alert">
+                  {{
+                    L().emailLinkSignInFailed ??
+                      defaultLabels.emailLinkSignInFailed
+                  }}
+                </p>
+              </ion-text>
+              <ion-button
+                fill="clear"
+                routerLink="/login"
+                [queryParams]="loginQueryParams"
+                >{{ L().getSignInLink }}</ion-button
+              >
+            }
+            <ion-button
+              type="submit"
+              [disabled]="phase() === 'signing' || !validEmail()"
+            >
+              {{ phase() === 'signing' ? L().signingIn : L().signIn }}
+            </ion-button>
+          </form>
+        }
+      }
+    </ion-card-content>
   </ion-card>
 </ion-content>

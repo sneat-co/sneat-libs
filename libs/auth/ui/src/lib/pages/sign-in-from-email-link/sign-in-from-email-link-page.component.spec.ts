@@ -4,63 +4,131 @@ import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
-import { of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { SignInFromEmailLinkPageComponent } from './sign-in-from-email-link-page.component';
 
 describe('SignInFromEmailLinkPageComponent', () => {
-  let component: SignInFromEmailLinkPageComponent;
+  const returnTo = '/subscribe?plan=pro&period=yearly&checkout=test';
+  const navigateRoot = vi.fn().mockResolvedValue(true);
+  const signInWithEmailLink = vi.fn().mockReturnValue(of({}));
+  const logError = vi.fn();
   let fixture: ComponentFixture<SignInFromEmailLinkPageComponent>;
-  const navigateRoot = vi.fn(() => Promise.resolve());
 
   beforeEach(async () => {
     localStorage.removeItem('emailForSignIn');
-    navigateRoot.mockClear();
+    navigateRoot.mockReset().mockResolvedValue(true);
+    signInWithEmailLink.mockReset().mockReturnValue(of({}));
+    logError.mockClear();
     await TestBed.configureTestingModule({
       imports: [SignInFromEmailLinkPageComponent],
       providers: [
         {
           provide: ActivatedRoute,
           useValue: {
-            snapshot: {
-              queryParamMap: convertToParamMap({
-                returnTo: '/subscribe?plan=pro&period=yearly&checkout=test',
-              }),
-            },
+            snapshot: { queryParamMap: convertToParamMap({ returnTo }) },
           },
         },
-        {
-          provide: ErrorLogger,
-          useValue: { logError: vi.fn(), logErrorHandler: () => vi.fn() },
-        },
-        {
-          provide: SneatAuthStateService,
-          useValue: { signInWithEmailLink: vi.fn(() => of({})) },
-        },
-        {
-          provide: NavController,
-          useValue: { navigateRoot },
-        },
+        { provide: ErrorLogger, useValue: { logError } },
+        { provide: SneatAuthStateService, useValue: { signInWithEmailLink } },
+        { provide: NavController, useValue: { navigateRoot } },
       ],
-      schemas: [CUSTOM_ELEMENTS_SCHEMA],
     })
       .overrideComponent(SignInFromEmailLinkPageComponent, {
         set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       })
       .compileComponents();
+  });
+
+  afterEach(() => localStorage.removeItem('emailForSignIn'));
+
+  function create(): HTMLElement {
     fixture = TestBed.createComponent(SignInFromEmailLinkPageComponent);
-    component = fixture.componentInstance;
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
 
-    await fixture.whenStable();
-  });
+  function typeEmail(root: HTMLElement, value: string): void {
+    root
+      .querySelector('ion-input')
+      ?.dispatchEvent(new CustomEvent('ionInput', { detail: { value } }));
+    fixture.detectChanges();
+  }
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
+  function submit(root: HTMLElement): void {
+    const event = new Event('submit', { cancelable: true });
+    root.querySelector('form')?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    fixture.detectChanges();
+  }
 
-  it('returns to the validated checkout route after email-link sign-in', () => {
-    component.signIn();
-    expect(navigateRoot).toHaveBeenCalledWith(
-      '/subscribe?plan=pro&period=yearly&checkout=test',
+  it('uses the address typed in a fresh browser and keeps the safe return path', () => {
+    const root = create();
+    expect(signInWithEmailLink).not.toHaveBeenCalled();
+    typeEmail(root, 'invalid');
+    submit(root);
+    expect(signInWithEmailLink).not.toHaveBeenCalled();
+
+    typeEmail(root, '  member@example.com ');
+    submit(root);
+    expect(signInWithEmailLink).toHaveBeenCalledExactlyOnceWith(
+      'member@example.com',
     );
+    expect(navigateRoot).toHaveBeenCalledExactlyOnceWith(returnTo);
+  });
+
+  it('tries the saved address once and allows correction after a failed attempt', () => {
+    const pending = new Subject();
+    signInWithEmailLink.mockReturnValueOnce(pending);
+    localStorage.setItem('emailForSignIn', 'saved@example.com');
+    const root = create();
+    submit(root);
+    expect(signInWithEmailLink).toHaveBeenCalledExactlyOnceWith(
+      'saved@example.com',
+    );
+
+    pending.error(new Error('private@example.com: secret action code'));
+    fixture.detectChanges();
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(
+      'request a new one',
+    );
+    expect(root.textContent).not.toContain('secret action code');
+    expect(logError).not.toHaveBeenCalled();
+    expect(navigateRoot).not.toHaveBeenCalled();
+
+    typeEmail(root, 'correct@example.com');
+    submit(root);
+    expect(signInWithEmailLink).toHaveBeenLastCalledWith('correct@example.com');
+    expect(navigateRoot).toHaveBeenCalledExactlyOnceWith(returnTo);
+  });
+
+  it('shows an actionable retry when a manually entered address fails', () => {
+    signInWithEmailLink.mockReturnValueOnce(
+      throwError(() => new Error('SDK details')),
+    );
+    const root = create();
+    typeEmail(root, 'member@example.com');
+    submit(root);
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(
+      'Check your email address and try again',
+    );
+    expect(root.querySelector('[routerLink="/login"]')).toBeTruthy();
+    expect(root.textContent).not.toContain('SDK details');
+    expect(logError).not.toHaveBeenCalled();
+    expect(navigateRoot).not.toHaveBeenCalled();
+  });
+
+  it('retries navigation without using the email link again', async () => {
+    navigateRoot.mockResolvedValueOnce(false);
+    const root = create();
+    typeEmail(root, 'member@example.com');
+    submit(root);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(
+      'You’re signed in',
+    );
+    root.querySelector('ion-button')?.click();
+    expect(navigateRoot).toHaveBeenCalledTimes(2);
+    expect(signInWithEmailLink).toHaveBeenCalledTimes(1);
   });
 });

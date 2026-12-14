@@ -177,6 +177,54 @@ describe('AuthPanelComponent', () => {
     await vi.waitFor(() => expect(emailInert()).toBe(true));
   });
 
+  it('preserves focus on the active managed provider through a failed popup', async () => {
+    TestBed.overrideProvider(AUTH_PANEL_UI_CONFIG, {
+      useValue: {
+        useWebComponentProviders: true,
+        quickLoginProviders: ['google.com', 'github.com'],
+      },
+    });
+    const popup = Promise.withResolvers<never>();
+    signInWith.mockReturnValue(popup.promise);
+    authStates.next({ status: 'notAuthenticated' });
+    create();
+    fixture.detectChanges();
+    const widget = (fixture.nativeElement as HTMLElement).querySelector(
+      'sneat-sign-in',
+    );
+    const provider = () =>
+      widget?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '[data-provider="github.com"]',
+      );
+    await vi.waitFor(() => expect(provider()?.disabled).toBe(false));
+    provider()?.focus();
+    provider()?.click();
+    fixture.detectChanges();
+
+    await vi.waitFor(() =>
+      expect(provider()?.getAttribute('aria-disabled')).toBe('true'),
+    );
+    expect(provider()?.disabled).toBe(false);
+    expect(provider()?.tabIndex).toBe(-1);
+    expect(widget?.shadowRoot?.activeElement).toBe(provider());
+    expect(
+      widget?.shadowRoot
+        ?.querySelector('slot[name=email-form]')
+        ?.closest('[inert]'),
+    ).toBeTruthy();
+
+    popup.reject(new Error('Mock popup failed'));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(provider()?.getAttribute('aria-disabled')).toBeNull();
+    });
+    expect(reportSignInFailure).toHaveBeenCalledWith(
+      expect.any(Error),
+      'github.com',
+    );
+    expect(widget?.shadowRoot?.activeElement).toBe(provider());
+  });
+
   it('delegates the extracted selection to existing authentication and busy state', async () => {
     authStates.next({ status: 'notAuthenticated' });
     signInWith.mockReturnValue(new Promise(() => undefined));

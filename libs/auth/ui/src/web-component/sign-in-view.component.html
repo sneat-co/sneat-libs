@@ -12,8 +12,13 @@
         class="provider"
         part="provider-button"
         [attr.data-provider]="provider.id"
-        [disabled]="disabled() || !actions()?.signInWithProvider"
-        [attr.aria-disabled]="busy() ? 'true' : null"
+        [disabled]="
+          !actions()?.signInWithProvider || (disabled() && !managedEmail())
+        "
+        [attr.aria-disabled]="
+          busy() || (disabled() && managedEmail()) ? 'true' : null
+        "
+        [attr.tabindex]="disabled() && managedEmail() ? -1 : null"
         (click)="providerSignIn(provider.id, providerButton)"
       >
         <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false">
