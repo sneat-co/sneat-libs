@@ -1,3 +1,13 @@
+## 0.27.61 (2026-12-14)
+
+### 🩹 Fixes
+
+- Add localized labels, optional email-link actions, and accessible field feedback to the sign-in Web Component. ([1e434d0](https://github.com/sneat-co/sneat-libs/commit/1e434d0))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.60 (2026-12-14)
 
 ### 🩹 Fixes
