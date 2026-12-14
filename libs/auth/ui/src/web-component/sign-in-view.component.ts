@@ -5,6 +5,7 @@ import {
   OnDestroy,
   computed,
   input,
+  linkedSignal,
   signal,
   viewChild,
 } from '@angular/core';
@@ -19,10 +20,15 @@ import type {
   OAuthProviderId,
   OAuthProviderLabels,
   SneatSignInActions,
+  SneatSignInInitialMode,
 } from './sign-in-contract';
 import {
+  resolveSignInLabels,
+  type SignInLabel,
+  type SneatSignInLabels,
+} from './sign-in-labels';
+import {
   authErrorCode,
-  resetConfirmation,
   safeAuthMessage,
   type SignInOperation,
 } from './sign-in-messages';
@@ -52,18 +58,47 @@ const providerMarks = Object.fromEntries(
   ]),
 ) as Record<OAuthProviderId, { path: string; fillRule: string }[]>;
 
-const submitLabels: Record<EmailMode, string> = {
-  login: 'Sign in',
-  signup: 'Create account',
-  reset: 'Send password reset link',
+const initialModes: Record<SneatSignInInitialMode, EmailMode> = {
+  'sign-in': 'login',
+  'sign-up': 'signup',
+  'request-email-link': 'request-link',
+  'complete-email-link': 'complete-link',
 };
 
-const progressLabels: Record<SignInOperation, string> = {
-  provider: 'Signing in…',
-  login: 'Signing in…',
-  signup: 'Creating account…',
-  reset: 'Sending reset link…',
+const submitLabels: Record<EmailMode, SignInLabel> = {
+  login: 'signIn',
+  signup: 'signUp',
+  reset: 'resetPassword',
+  'request-link': 'requestLink',
+  'complete-link': 'completeLink',
 };
+
+const progressLabels: Record<SignInOperation, SignInLabel> = {
+  provider: 'signingIn',
+  login: 'signingIn',
+  signup: 'signingUp',
+  reset: 'resetting',
+  'request-link': 'requestingLink',
+  'complete-link': 'signingIn',
+};
+
+const confirmationLabels: Partial<Record<SignInOperation, SignInLabel>> = {
+  reset: 'resetConfirmation',
+  'request-link': 'linkConfirmation',
+};
+
+type EmailAction = (
+  email: string,
+  password: string,
+  signal: AbortSignal,
+) => Promise<unknown>;
+
+function emailOnlyAction(
+  action:
+    ((email: string, signal: AbortSignal) => Promise<unknown>) | undefined,
+): EmailAction | undefined {
+  return action && ((email, _password, signal) => action(email, signal));
+}
 
 @Component({
   selector: 'sneat-sign-in-view',
@@ -79,20 +114,45 @@ export class SignInViewComponent implements OnDestroy {
   readonly cancelable = input(false);
   readonly disabled = input(false);
   readonly busyLabel = input<string>();
-  readonly providersLabel = input('Sign-in providers');
-  readonly separatorLabel = input('or');
+  readonly providersLabel = input<string>();
+  readonly separatorLabel = input<string>();
+  readonly lang = input('en');
+  readonly labels = input<Partial<SneatSignInLabels>>({});
+  readonly initialMode = input<SneatSignInInitialMode>('sign-in');
+  readonly initialEmail = input('');
 
-  protected readonly mode = signal<EmailMode>('login');
-  protected readonly status = signal('');
-  protected readonly error = signal('');
+  protected readonly text = computed(() =>
+    resolveSignInLabels(this.lang(), this.labels()),
+  );
+  protected readonly mode = linkedSignal<EmailMode>(
+    () => initialModes[this.initialMode()],
+  );
+  protected readonly status = signal<SignInLabel | undefined>(undefined);
+  protected readonly error = signal<SignInLabel | undefined>(undefined);
+  protected readonly errorMessage = computed(() => {
+    const error = this.error();
+    return error ? this.text()[error] : '';
+  });
   protected readonly busy = signal<SignInOperation | undefined>(undefined);
   protected readonly managedEmailInert = computed(
     () => this.disabled() || this.busy() === 'provider',
   );
-  protected readonly emailInvalid = signal(false);
-  protected readonly passwordInvalid = signal(false);
-  protected readonly submitLabel = computed(() => submitLabels[this.mode()]);
-  protected readonly emailAction = computed(() => {
+  protected readonly emailError = signal<SignInLabel | undefined>(undefined);
+  protected readonly passwordError = signal<SignInLabel | undefined>(undefined);
+  protected readonly needsPassword = computed(
+    () => this.mode() === 'login' || this.mode() === 'signup',
+  );
+  protected readonly submitLabel = computed(
+    () => this.text()[submitLabels[this.mode()]],
+  );
+  protected readonly statusMessage = computed(() => {
+    const status = this.status();
+    if (!status) return '';
+    return this.busy() === 'provider' && status === 'signingIn'
+      ? (this.busyLabel() ?? this.text()[status])
+      : this.text()[status];
+  });
+  protected readonly emailAction = computed<EmailAction | undefined>(() => {
     const actions = this.actions();
     switch (this.mode()) {
       case 'login':
@@ -100,7 +160,11 @@ export class SignInViewComponent implements OnDestroy {
       case 'signup':
         return actions?.signUpWithEmail;
       case 'reset':
-        return actions?.resetPassword;
+        return emailOnlyAction(actions?.resetPassword);
+      case 'request-link':
+        return emailOnlyAction(actions?.requestEmailSignInLink);
+      case 'complete-link':
+        return emailOnlyAction(actions?.completeEmailSignInLink);
     }
   });
   private readonly credentials =
@@ -117,7 +181,7 @@ export class SignInViewComponent implements OnDestroy {
           customLabel.length <= 160 &&
           customLabel.trim()
             ? customLabel.trim()
-            : `Sign in with ${name}`,
+            : this.text().providerButton.replace('{provider}', name),
       };
     }),
   );
@@ -139,11 +203,25 @@ export class SignInViewComponent implements OnDestroy {
     email.focus();
   }
 
-  protected clearFeedback(): void {
-    this.status.set('');
-    this.error.set('');
-    this.emailInvalid.set(false);
-    this.passwordInvalid.set(false);
+  protected onEmailInput(): void {
+    this.emailError.set(undefined);
+    this.clearStatus();
+  }
+
+  protected onPasswordInput(): void {
+    this.passwordError.set(undefined);
+    this.clearStatus();
+  }
+
+  private clearStatus(): void {
+    this.status.set(undefined);
+    this.error.set(undefined);
+  }
+
+  private clearFeedback(): void {
+    this.clearStatus();
+    this.emailError.set(undefined);
+    this.passwordError.set(undefined);
   }
 
   protected providerSignIn(
@@ -165,38 +243,28 @@ export class SignInViewComponent implements OnDestroy {
     );
     this.clearFeedback();
     if (!email.validity.valid) {
-      this.emailInvalid.set(true);
-      this.error.set('Enter a valid email address.');
+      this.emailError.set('invalidEmail');
       email.focus();
       return;
     }
-    const address = email.value.trim();
-    const actions = this.actions();
     const mode = this.mode();
-    if (mode === 'reset') {
-      const reset = actions?.resetPassword;
-      if (reset)
-        void this.run(mode, (signal) => reset(address, signal), control);
-      return;
-    }
-    if (!password) return;
-    if (!password.value || (mode === 'signup' && password.value.length < 6)) {
-      this.passwordInvalid.set(true);
-      this.error.set(
-        mode === 'signup'
-          ? 'Use at least 6 characters.'
-          : 'Enter your password.',
+    if (
+      password &&
+      (!password.value || (mode === 'signup' && password.value.length < 6))
+    ) {
+      this.passwordError.set(
+        mode === 'signup' ? 'passwordHint' : 'missingPassword',
       );
       password.focus();
       return;
     }
-    const action =
-      mode === 'signup' ? actions?.signUpWithEmail : actions?.signInWithEmail;
+    const action = this.emailAction();
     if (!action) return;
     void this.run(
       mode,
-      (signal) => action(address, password.value, signal),
+      (signal) => action(email.value.trim(), password?.value ?? '', signal),
       control,
+      { email, password },
     );
   }
 
@@ -210,6 +278,7 @@ export class SignInViewComponent implements OnDestroy {
     operation: SignInOperation,
     action: (signal: AbortSignal) => Promise<unknown>,
     control: HTMLElement,
+    fields?: { email: HTMLInputElement; password: HTMLInputElement | null },
   ): Promise<void> {
     if (this.attempt || this.disabled()) return;
     this.clearFeedback();
@@ -217,11 +286,8 @@ export class SignInViewComponent implements OnDestroy {
     this.attempt = attempt;
     this.attemptControl = control;
     this.busy.set(operation);
-    this.status.set(
-      operation === 'provider'
-        ? (this.busyLabel() ?? progressLabels.provider)
-        : progressLabels[operation],
-    );
+    this.status.set(progressLabels[operation]);
+    const confirmation = confirmationLabels[operation];
     const timeout = this.cancelable()
       ? setTimeout(
           () => attempt.abort(new DOMException('Timed out', 'TimeoutError')),
@@ -238,25 +304,34 @@ export class SignInViewComponent implements OnDestroy {
     try {
       // Invoke the popup synchronously within the click's user-activation window.
       await Promise.race([action(attempt.signal), stopped]);
-      this.status.set(operation === 'reset' ? resetConfirmation : '');
-      if (operation !== 'reset') {
+      this.status.set(confirmation);
+      if (!confirmation) {
         this.credentials()?.nativeElement.reset();
-        this.mode.set('login');
+        if (operation !== 'complete-link') this.mode.set('login');
       }
     } catch (error) {
-      this.status.set('');
+      this.status.set(undefined);
       if (attempt.signal.aborted) {
         this.status.set(
           error instanceof DOMException && error.name === 'TimeoutError'
-            ? 'The request took too long. Try again.'
-            : 'Stopped waiting. You can try again.',
+            ? 'timedOut'
+            : 'stopped',
         );
       } else {
         const code = authErrorCode(error);
-        if (operation === 'reset' && code === 'auth/user-not-found') {
-          this.status.set(resetConfirmation);
+        if (confirmation && code === 'auth/user-not-found') {
+          this.status.set(confirmation);
         } else {
-          this.error.set(safeAuthMessage(code, operation));
+          const message = safeAuthMessage(code, operation);
+          if (message === 'invalidEmail' && fields?.email) {
+            this.emailError.set(message);
+            this.focusFailedField(control, fields.email);
+          } else if (message === 'weakPassword' && fields?.password) {
+            this.passwordError.set(message);
+            this.focusFailedField(control, fields.password);
+          } else {
+            this.error.set(message);
+          }
         }
       }
     } finally {
@@ -265,5 +340,13 @@ export class SignInViewComponent implements OnDestroy {
       this.attemptControl = undefined;
       this.busy.set(undefined);
     }
+  }
+
+  private focusFailedField(
+    control: HTMLElement,
+    field: HTMLInputElement,
+  ): void {
+    // Avoid moving focus back into the form after the user deliberately left it.
+    if (control.matches(':focus')) field.focus();
   }
 }

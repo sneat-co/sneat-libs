@@ -6,4 +6,6 @@ export type {
   OAuthProviderLabels,
   SneatSignInActions,
   SneatSignInElement,
+  SneatSignInInitialMode,
 } from './sign-in-contract';
+export type { SneatSignInLabels } from './sign-in-labels';

@@ -1,4 +1,7 @@
-export type SignInOperation = 'provider' | 'login' | 'signup' | 'reset';
+import type { SignInLabel } from './sign-in-labels';
+
+export type SignInOperation =
+  'provider' | 'login' | 'signup' | 'reset' | 'request-link' | 'complete-link';
 
 export function authErrorCode(error: unknown): string | undefined {
   return error &&
@@ -9,47 +12,51 @@ export function authErrorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-export const resetConfirmation =
-  'If an account exists for this email, you’ll receive a password reset link.';
-
+/** Use fixed message keys so raw SDK errors and action links stay private. */
 export function safeAuthMessage(
   code: string | undefined,
   operation: SignInOperation,
-): string {
+): SignInLabel {
   switch (code) {
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return 'The sign-in window was closed. Try again when you’re ready.';
+      return 'popupClosed';
     case 'auth/popup-blocked':
-      return 'Allow pop-ups for this site and try again.';
+      return 'popupBlocked';
     case 'auth/account-exists-with-different-credential':
-      return 'Use the sign-in method you originally used to create your account.';
+      return 'differentCredential';
     case 'auth/invalid-email':
-      return 'Enter a valid email address.';
+      return 'invalidEmail';
+    case 'auth/invalid-action-code':
+    case 'auth/expired-action-code':
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      if (operation === 'login')
-        return 'Check your email and password and try again.';
+      if (operation === 'login') return 'wrongPassword';
+      if (operation === 'complete-link') return 'emailLinkInvalid';
       break;
     case 'auth/email-already-in-use':
-      return 'Sign in or reset your password if you already have an account.';
+      return 'accountExists';
     case 'auth/weak-password':
     case 'auth/password-does-not-meet-requirements':
-      return 'Choose a stronger password and try again.';
+      return 'weakPassword';
     case 'auth/too-many-requests':
-      return 'Too many attempts. Wait a moment and try again.';
+      return 'tooManyAttempts';
     case 'auth/network-request-failed':
-      return 'Check your connection and try again.';
+      return 'networkFailed';
     case 'auth/operation-not-allowed':
-      return 'This sign-in method is unavailable.';
+      return 'methodUnavailable';
   }
   switch (operation) {
     case 'reset':
-      return 'Couldn’t send a password reset link. Try again.';
+      return 'resetFailed';
+    case 'request-link':
+      return 'requestLinkFailed';
+    case 'complete-link':
+      return 'emailLinkInvalid';
     case 'signup':
-      return 'Couldn’t create your account. Try again.';
+      return 'signupFailed';
     default:
-      return 'Couldn’t sign you in. Try again.';
+      return 'signInFailed';
   }
 }

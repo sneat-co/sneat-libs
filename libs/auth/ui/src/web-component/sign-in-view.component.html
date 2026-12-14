@@ -3,7 +3,7 @@
     class="providers"
     part="providers"
     role="group"
-    [attr.aria-label]="providersLabel()"
+    [attr.aria-label]="providersLabel() ?? text().providers"
   >
     @for (provider of providerButtons(); track provider.id) {
       <button
@@ -34,7 +34,7 @@
 @if (emailEnabled() || managedEmail()) {
   @if (providerButtons().length) {
     <div class="separator" part="separator" aria-hidden="true">
-      {{ separatorLabel() }}
+      {{ separatorLabel() ?? text().separator }}
     </div>
   }
   @if (managedEmail()) {
@@ -43,28 +43,39 @@
     </div>
   } @else {
     <form #credentials part="form" novalidate (submit)="submit($event, email)">
-      <label class="field">
-        <span>Email address</span>
+      @if (mode() === 'complete-link') {
+        <p class="hint">{{ text().completeLinkHint }}</p>
+      }
+      <div class="field">
+        <label for="email">{{ text().email }}</label>
         <input
           #email
+          id="email"
           part="input"
           name="email"
           type="email"
-          [attr.autocomplete]="mode() === 'reset' ? 'email' : 'username'"
+          [attr.autocomplete]="needsPassword() ? 'username' : 'email'"
           autocapitalize="none"
           spellcheck="false"
           required
+          [value]="initialEmail()"
           [readOnly]="!!busy()"
           [disabled]="disabled()"
-          [attr.aria-invalid]="emailInvalid() ? 'true' : null"
-          [attr.aria-describedby]="emailInvalid() ? 'sign-in-error' : null"
-          (input)="clearFeedback()"
+          [attr.aria-invalid]="emailError() ? 'true' : null"
+          [attr.aria-describedby]="emailError() ? 'email-error' : null"
+          (input)="onEmailInput()"
         />
-      </label>
-      @if (mode() !== 'reset') {
-        <label class="field">
-          <span>Password</span>
+        @if (emailError(); as errorLabel) {
+          <p class="field-error" part="error" id="email-error" role="alert">
+            {{ text()[errorLabel] }}
+          </p>
+        }
+      </div>
+      @if (needsPassword()) {
+        <div class="field">
+          <label for="password">{{ text().password }}</label>
           <input
+            id="password"
             part="input"
             name="password"
             type="password"
@@ -75,14 +86,31 @@
             required
             [readOnly]="!!busy()"
             [disabled]="disabled()"
-            [attr.aria-invalid]="passwordInvalid() ? 'true' : null"
-            [attr.aria-describedby]="passwordInvalid() ? 'sign-in-error' : null"
-            (input)="clearFeedback()"
+            [attr.aria-invalid]="passwordError() ? 'true' : null"
+            [attr.aria-describedby]="
+              passwordError()
+                ? 'password-error'
+                : mode() === 'signup'
+                  ? 'password-hint'
+                  : null
+            "
+            (input)="onPasswordInput()"
           />
-        </label>
+          @if (passwordError(); as errorLabel) {
+            <p
+              class="field-error"
+              part="error"
+              id="password-error"
+              role="alert"
+            >
+              {{ text()[errorLabel] }}
+            </p>
+          } @else if (mode() === 'signup') {
+            <p class="hint" id="password-hint">{{ text().passwordHint }}</p>
+          }
+        </div>
       }
       @if (mode() === 'signup') {
-        <p class="hint">Use at least 6 characters.</p>
         <slot name="signup-note"></slot>
       }
       <button
@@ -94,51 +122,65 @@
       >
         {{ submitLabel() }}
       </button>
-      <div class="links">
-        @if (mode() !== 'login' && actions()?.signInWithEmail) {
-          <button
-            class="link"
-            part="text-button"
-            type="button"
-            [disabled]="disabled()"
-            [attr.aria-disabled]="busy() ? 'true' : null"
-            (click)="changeMode('login', email)"
-          >
-            Back to sign in
-          </button>
-        }
-        @if (mode() === 'login' && actions()?.signUpWithEmail) {
-          <button
-            class="link"
-            part="text-button"
-            type="button"
-            [disabled]="disabled()"
-            [attr.aria-disabled]="busy() ? 'true' : null"
-            (click)="changeMode('signup', email)"
-          >
-            Create an account
-          </button>
-        }
-        @if (mode() === 'login' && actions()?.resetPassword) {
-          <button
-            class="link"
-            part="text-button"
-            type="button"
-            [disabled]="disabled()"
-            [attr.aria-disabled]="busy() ? 'true' : null"
-            (click)="changeMode('reset', email)"
-          >
-            Forgot password?
-          </button>
-        }
-      </div>
+      @if (mode() !== 'complete-link') {
+        <div class="links">
+          @if (mode() !== 'login' && actions()?.signInWithEmail) {
+            <button
+              class="link"
+              part="text-button"
+              type="button"
+              [disabled]="disabled()"
+              [attr.aria-disabled]="busy() ? 'true' : null"
+              (click)="changeMode('login', email)"
+            >
+              {{ text().backToSignIn }}
+            </button>
+          }
+          @if (mode() === 'login' && actions()?.signUpWithEmail) {
+            <button
+              class="link"
+              part="text-button"
+              type="button"
+              [disabled]="disabled()"
+              [attr.aria-disabled]="busy() ? 'true' : null"
+              (click)="changeMode('signup', email)"
+            >
+              {{ text().createAccount }}
+            </button>
+          }
+          @if (mode() === 'login' && actions()?.resetPassword) {
+            <button
+              class="link"
+              part="text-button"
+              type="button"
+              [disabled]="disabled()"
+              [attr.aria-disabled]="busy() ? 'true' : null"
+              (click)="changeMode('reset', email)"
+            >
+              {{ text().forgotPassword }}
+            </button>
+          }
+          @if (mode() === 'login' && actions()?.requestEmailSignInLink) {
+            <button
+              class="link"
+              part="text-button"
+              type="button"
+              [disabled]="disabled()"
+              [attr.aria-disabled]="busy() ? 'true' : null"
+              (click)="changeMode('request-link', email)"
+            >
+              {{ text().useEmailLink }}
+            </button>
+          }
+        </div>
+      }
     </form>
   }
 }
-<p class="status" part="status" role="status">{{ status() }}</p>
-<p class="error" part="error" id="sign-in-error" role="alert">{{ error() }}</p>
+<p class="status" part="status" role="status">{{ statusMessage() }}</p>
+<p class="error" part="error" role="alert">{{ errorMessage() }}</p>
 @if (cancelable() && busy()) {
   <button class="link" part="text-button" type="button" (click)="cancel()">
-    Stop waiting
+    {{ text().stopWaiting }}
   </button>
 }

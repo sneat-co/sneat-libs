@@ -10,7 +10,9 @@ import {
   type OAuthProviderLabels,
   type SneatSignInActions,
   type SneatSignInElement,
+  type SneatSignInInitialMode,
 } from './sign-in-contract';
+import { resolveSignInLabels, type SneatSignInLabels } from './sign-in-labels';
 import { sneatSignInStyles } from './sign-in-styles';
 import { SignInViewComponent } from './sign-in-view.component';
 
@@ -72,12 +74,15 @@ export function defineSneatSignIn(): void {
         'busy-label',
         'providers-label',
         'separator-label',
+        'lang',
       ];
 
       readonly #root = this.attachShadow({ mode: 'open' });
       #view?: ComponentRef<SignInViewComponent>;
       #actions?: SneatSignInActions;
       #providerLabels: OAuthProviderLabels = {};
+      #labels: Partial<SneatSignInLabels> = {};
+      #initialEmail = '';
       #focusOptions?: FocusOptions;
       #mountId = 0;
 
@@ -97,6 +102,22 @@ export function defineSneatSignIn(): void {
         this.#view?.setInput('providerLabels', this.#providerLabels);
       }
 
+      get labels(): Partial<SneatSignInLabels> {
+        return this.#labels;
+      }
+      set labels(labels: Partial<SneatSignInLabels> | undefined) {
+        this.#labels = labels ?? {};
+        this.#view?.setInput('labels', this.#labels);
+      }
+
+      get initialEmail(): string {
+        return this.#initialEmail;
+      }
+      set initialEmail(email: string | undefined) {
+        this.#initialEmail = typeof email === 'string' ? email : '';
+        this.#view?.setInput('initialEmail', this.#initialEmail);
+      }
+
       get disabled(): boolean {
         return this.hasAttribute('disabled');
       }
@@ -106,20 +127,14 @@ export function defineSneatSignIn(): void {
 
       connectedCallback(): void {
         // Preserve properties assigned before the lazy bundle defined the element.
-        if (Object.hasOwn(this, 'actions')) {
-          const actions = this.actions;
-          delete this.actions;
-          this.actions = actions;
-        }
-        if (Object.hasOwn(this, 'providerLabels')) {
-          const labels = this.providerLabels;
-          Reflect.deleteProperty(this, 'providerLabels');
-          this.providerLabels = labels;
-        }
-        if (Object.hasOwn(this, 'disabled')) {
-          const disabled = this.disabled;
-          Reflect.deleteProperty(this, 'disabled');
-          this.disabled = disabled;
+        for (const property of [
+          'actions',
+          'providerLabels',
+          'labels',
+          'initialEmail',
+          'disabled',
+        ] as const) {
+          this.#upgradeProperty(property);
         }
         styles(this.#root, this.getAttribute('stylesheet'));
         const mountId = ++this.#mountId;
@@ -138,8 +153,10 @@ export function defineSneatSignIn(): void {
             const notice = this.ownerDocument.createElement('p');
             notice.setAttribute('role', 'alert');
             notice.className = 'error';
-            notice.textContent =
-              'Couldn’t load sign-in. Reload this page and try again.';
+            notice.textContent = resolveSignInLabels(
+              this.#language(),
+              this.#labels,
+            ).loadFailed;
             this.#root.append(notice);
           });
       }
@@ -196,6 +213,31 @@ export function defineSneatSignIn(): void {
         super.focus(options);
       }
 
+      #upgradeProperty<Key extends keyof SneatSignInElement>(
+        property: Key,
+      ): void {
+        if (!Object.hasOwn(this, property)) return;
+        const value = this[property];
+        Reflect.deleteProperty(this, property);
+        this[property] = value;
+      }
+
+      #language(): string {
+        return (
+          this.closest('[lang]')?.getAttribute('lang') ||
+          this.ownerDocument.documentElement.lang
+        );
+      }
+
+      #initialMode(): SneatSignInInitialMode {
+        const mode = this.getAttribute('initial-mode');
+        return mode === 'sign-up' ||
+          mode === 'request-email-link' ||
+          mode === 'complete-email-link'
+          ? mode
+          : 'sign-in';
+      }
+
       #mount(app: ApplicationRef): void {
         const hostElement = this.ownerDocument.createElement('div');
         this.#root.append(hostElement);
@@ -205,6 +247,9 @@ export function defineSneatSignIn(): void {
         });
         this.#view.setInput('actions', this.#actions);
         this.#view.setInput('providerLabels', this.#providerLabels);
+        this.#view.setInput('labels', this.#labels);
+        this.#view.setInput('initialEmail', this.#initialEmail);
+        this.#view.setInput('initialMode', this.#initialMode());
         this.#updateInputs();
         app.attachView(this.#view.hostView);
         this.#view.changeDetectorRef.detectChanges();
@@ -224,6 +269,7 @@ export function defineSneatSignIn(): void {
         const allowed = OAUTH_PROVIDER_IDS.filter((id) =>
           requested.includes(id),
         );
+        view.setInput('lang', this.#language());
         view.setInput('providers', allowed);
         view.setInput('emailEnabled', this.hasAttribute('email'));
         view.setInput('managedEmail', this.hasAttribute('managed-email'));
@@ -235,11 +281,11 @@ export function defineSneatSignIn(): void {
         );
         view.setInput(
           'providersLabel',
-          this.getAttribute('providers-label') ?? 'Sign-in providers',
+          this.getAttribute('providers-label') ?? undefined,
         );
         view.setInput(
           'separatorLabel',
-          this.getAttribute('separator-label') ?? 'or',
+          this.getAttribute('separator-label') ?? undefined,
         );
       }
     },
