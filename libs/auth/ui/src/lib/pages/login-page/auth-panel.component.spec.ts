@@ -706,13 +706,22 @@ describe('AuthPanelComponent', () => {
       pendingCredentialLinkChanges.next(githubLink);
       throw accountExists;
     });
-    const component = create();
+    authStates.next({ status: 'notAuthenticated' });
+    create();
     fixture.detectChanges();
-
-    await (
-      component as unknown as { loginWith(provider: string): Promise<void> }
-    ).loginWith('github.com');
-    fixture.detectChanges();
+    const github = () =>
+      providerButtons().find(
+        (button) => button.dataset['provider'] === 'github.com',
+      );
+    await vi.waitFor(() => expect(github()).toBeTruthy());
+    github()?.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain(
+        "we'll connect GitHub to it automatically",
+      );
+    });
+    expect(signInWith).toHaveBeenCalledExactlyOnceWith('github.com');
 
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('me@example.com already has an account.');
@@ -720,14 +729,14 @@ describe('AuthPanelComponent', () => {
     expect(
       fixture.nativeElement.querySelector('[role="alert"] p b')?.textContent,
     ).toBe('me@example.com');
-    expect(text).toContain("we'll connect GitHub to it automatically");
     expect(logError).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(providerButtons()).toHaveLength(5));
-    expect(
-      providerButtons().every(
-        (button) => !button.disabled && !button.hasAttribute('aria-disabled'),
-      ),
-    ).toBe(true);
+    await vi.waitFor(() => {
+      expect(providerButtons()).toHaveLength(5);
+      for (const button of providerButtons()) {
+        expect(button.disabled).toBe(false);
+        expect(button.hasAttribute('aria-disabled')).toBe(false);
+      }
+    });
   });
 
   it('does not promise automatic linking when no credential could be kept', async () => {
