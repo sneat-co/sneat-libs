@@ -1,3 +1,13 @@
+## 0.27.60 (2026-12-14)
+
+### 🩹 Fixes
+
+- Fix fresh-browser email-link confirmation and preserve provider button focus during managed sign-in. ([6c25940](https://github.com/sneat-co/sneat-libs/commit/6c25940))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.59 (2026-12-14)
 
 ### 🩹 Fixes
