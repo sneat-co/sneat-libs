@@ -42,6 +42,12 @@ export const sneatSignInStyles = `
     gap: .5em;
     text-align: center;
   }
+  :host([managed-email]) .provider {
+    background-color: var(--sneat-sign-in-surface, var(--ion-card-background, var(--ion-background-color, Canvas)));
+  }
+  :host([managed-email]) .provider:focus-visible {
+    outline-color: var(--sneat-sign-in-accent, var(--ion-color-primary, Highlight));
+  }
   .provider svg { inline-size: 1.1em; block-size: 1.1em; fill: currentColor; }
   .submit {
     background: var(--sneat-sign-in-accent, Highlight);

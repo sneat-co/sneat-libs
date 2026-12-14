@@ -4,7 +4,7 @@ import { AuthProviderID } from '@sneat/auth-core';
 /** Website-specific presentation of the shared authentication panel. */
 export interface AuthPanelUiConfig {
   readonly showQuickLoginHeader?: boolean;
-  /** Use the shared browser sign-in layout around the existing Angular email flow. */
+  /** The shared provider layout is the default. Set false to use the Ionic provider list. */
   readonly useWebComponentProviders?: boolean;
   /** Company SSO is off by default; a website opts in with true to show the "Sign in with company SSO" button. */
   readonly showCompanySso?: boolean;
