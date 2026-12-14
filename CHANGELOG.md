@@ -1,3 +1,13 @@
+## 0.27.59 (2026-12-14)
+
+### 🩹 Fixes
+
+- Add a browser-native Sneat sign-in component and enable it as an option for Angular quick login. ([b087fb3](https://github.com/sneat-co/sneat-libs/commit/b087fb3))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.58 (2026-12-13)
 
 ### 🩹 Fixes
