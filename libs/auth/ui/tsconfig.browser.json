@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tsconfig.angular.json",
+  "compilerOptions": {
+    "outDir": "../../../dist/out-tsc/auth-ui-browser",
+    "types": []
+  },
+  "angularCompilerOptions": { "compilationMode": "full" },
+  "files": ["src/web-component/index.ts"],
+  "include": []
+}

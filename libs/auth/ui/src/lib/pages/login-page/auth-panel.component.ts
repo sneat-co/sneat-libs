@@ -4,7 +4,10 @@ import {
   OAuthProviderId,
   OAuthProviderLabels,
 } from '@sneat/auth-ui/provider-buttons';
+import { defineSneatSignIn, type SneatSignInActions } from '@sneat/auth-ui/web-component';
+import { NgTemplateOutlet } from '@angular/common';
 import {
+  CUSTOM_ELEMENTS_SCHEMA,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
@@ -82,6 +85,7 @@ const OAUTH_PROVIDER_NAMES: Readonly<Record<OAuthProviderId, string>> = {
   templateUrl: './auth-panel.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    NgTemplateOutlet,
     RouterLink,
     AuthProviderButtonsComponent,
     EmailLoginFormComponent,
@@ -99,6 +103,7 @@ const OAUTH_PROVIDER_NAMES: Readonly<Record<OAuthProviderId, string>> = {
     IonText,
   ],
   providers: [RandomIdService],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
 })
 export class AuthPanelComponent implements OnInit {
   protected readonly uiConfig = inject(AUTH_PANEL_UI_CONFIG);
@@ -120,6 +125,10 @@ export class AuthPanelComponent implements OnInit {
   protected readonly oauthProviders = OAUTH_PROVIDER_IDS.filter((provider) =>
     this.providerVisible(provider),
   );
+  protected readonly oauthProviderAttribute = this.oauthProviders.join(',');
+  protected readonly oauthActions: SneatSignInActions = {
+    signInWithProvider: (provider) => this.loginWith(provider),
+  };
   /** "Login with Google" etc. in the current language (brand names stay). */
   protected readonly oauthLabels = computed<OAuthProviderLabels>(() => {
     const L = this.L();
@@ -184,6 +193,9 @@ export class AuthPanelComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
+    if (this.uiConfig.useWebComponentProviders) {
+      defineSneatSignIn();
+    }
     // The notice is about this visit to the sign-in form: don't replay it
     // when the user comes back to it later.
     this.destroyRef.onDestroy(() =>

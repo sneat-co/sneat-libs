@@ -50,12 +50,41 @@
       </p>
     }
 
-    <sneat-email-login-form
-      [returnTo]="safeReturnTo()"
-      [initialMode]="initialMode()"
-      (signingWithChange)="onEmailFormStatusChanged($event)"
-      (loggedIn)="onLoggedIn($event)"
-    />
+    <ng-template #emailLogin>
+      <sneat-email-login-form
+        [returnTo]="safeReturnTo()"
+        [initialMode]="initialMode()"
+        (signingWithChange)="onEmailFormStatusChanged($event)"
+        (loggedIn)="onLoggedIn($event)"
+      />
+    </ng-template>
+    @if (uiConfig.useWebComponentProviders) {
+      @if (oauthProviders.length && uiConfig.showQuickLoginHeader !== false) {
+        <h2 class="ion-text-center">{{ L().quickLogin }}</h2>
+      }
+      <sneat-sign-in
+        class="ion-padding-horizontal"
+        managed-email
+        [attr.providers]="oauthProviderAttribute"
+        [attr.busy-label]="L().signingIn"
+        [attr.providers-label]="L().quickLogin"
+        [attr.separator-label]="L().or"
+        [disabled]="!!signingWith()"
+        [providerLabels]="oauthLabels()"
+        [actions]="oauthActions"
+      >
+        <div slot="email-form">
+          <ng-container [ngTemplateOutlet]="emailLogin" />
+        </div>
+      </sneat-sign-in>
+      @if (!isNativePlatform && providerVisible('telegram')) {
+        <div class="ion-padding ion-text-center">
+          <sneat-login-with-telegram />
+        </div>
+      }
+    } @else {
+      <ng-container [ngTemplateOutlet]="emailLogin" />
+    }
 
     @if (uiConfig.showCompanySso === true) {
       <div class="ion-padding-horizontal ion-text-center">
@@ -72,7 +101,7 @@
       </div>
     }
 
-    @if (uiConfig.quickLoginProviders?.length !== 0) {
+    @if (!uiConfig.useWebComponentProviders && uiConfig.quickLoginProviders?.length !== 0) {
       <ion-card>
         @if (uiConfig.showQuickLoginHeader !== false) {
           <ion-item-divider color="light">

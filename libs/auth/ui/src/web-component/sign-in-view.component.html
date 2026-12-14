@@ -1,0 +1,137 @@
+@if (providerButtons().length) {
+  <div
+    class="providers"
+    part="providers"
+    role="group"
+    [attr.aria-label]="providersLabel()"
+  >
+    @for (provider of providerButtons(); track provider.id) {
+      <button
+        #providerButton
+        type="button"
+        class="provider"
+        part="provider-button"
+        [attr.data-provider]="provider.id"
+        [disabled]="disabled() || !actions()?.signInWithProvider"
+        [attr.aria-disabled]="busy() ? 'true' : null"
+        (click)="providerSignIn(provider.id, providerButton)"
+      >
+        <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+          @for (mark of provider.mark; track mark.path) {
+            <path [attr.d]="mark.path" [attr.fill-rule]="mark.fillRule" />
+          }
+        </svg>
+        <span>{{ provider.label }}</span>
+      </button>
+    }
+  </div>
+}
+@if (emailEnabled() || managedEmail()) {
+  @if (providerButtons().length) {
+    <div class="separator" part="separator" aria-hidden="true">
+      {{ separatorLabel() }}
+    </div>
+  }
+  @if (managedEmail()) {
+    <slot name="email-form"></slot>
+  } @else {
+    <form #credentials part="form" novalidate (submit)="submit($event, email)">
+      <label class="field">
+        <span>Email address</span>
+        <input
+          #email
+          part="input"
+          name="email"
+          type="email"
+          [attr.autocomplete]="mode() === 'reset' ? 'email' : 'username'"
+          autocapitalize="none"
+          spellcheck="false"
+          required
+          [readOnly]="!!busy()"
+          [disabled]="disabled()"
+          [attr.aria-invalid]="emailInvalid() ? 'true' : null"
+          [attr.aria-describedby]="emailInvalid() ? 'sign-in-error' : null"
+          (input)="clearFeedback()"
+        />
+      </label>
+      @if (mode() !== 'reset') {
+        <label class="field">
+          <span>Password</span>
+          <input
+            part="input"
+            name="password"
+            type="password"
+            [attr.autocomplete]="
+              mode() === 'signup' ? 'new-password' : 'current-password'
+            "
+            [attr.minlength]="mode() === 'signup' ? 6 : null"
+            required
+            [readOnly]="!!busy()"
+            [disabled]="disabled()"
+            [attr.aria-invalid]="passwordInvalid() ? 'true' : null"
+            [attr.aria-describedby]="passwordInvalid() ? 'sign-in-error' : null"
+            (input)="clearFeedback()"
+          />
+        </label>
+      }
+      @if (mode() === 'signup') {
+        <p class="hint">Use at least 6 characters.</p>
+        <slot name="signup-note"></slot>
+      }
+      <button
+        class="submit"
+        part="submit-button"
+        type="submit"
+        [disabled]="disabled() || !emailAction()"
+        [attr.aria-disabled]="busy() ? 'true' : null"
+      >
+        {{ submitLabel() }}
+      </button>
+      <div class="links">
+        @if (mode() !== 'login' && actions()?.signInWithEmail) {
+          <button
+            class="link"
+            part="text-button"
+            type="button"
+            [disabled]="disabled()"
+            [attr.aria-disabled]="busy() ? 'true' : null"
+            (click)="changeMode('login', email)"
+          >
+            Back to sign in
+          </button>
+        }
+        @if (mode() === 'login' && actions()?.signUpWithEmail) {
+          <button
+            class="link"
+            part="text-button"
+            type="button"
+            [disabled]="disabled()"
+            [attr.aria-disabled]="busy() ? 'true' : null"
+            (click)="changeMode('signup', email)"
+          >
+            Create an account
+          </button>
+        }
+        @if (mode() === 'login' && actions()?.resetPassword) {
+          <button
+            class="link"
+            part="text-button"
+            type="button"
+            [disabled]="disabled()"
+            [attr.aria-disabled]="busy() ? 'true' : null"
+            (click)="changeMode('reset', email)"
+          >
+            Forgot password?
+          </button>
+        }
+      </div>
+    </form>
+  }
+}
+<p class="status" part="status" role="status">{{ status() }}</p>
+<p class="error" part="error" id="sign-in-error" role="alert">{{ error() }}</p>
+@if (cancelable() && busy()) {
+  <button class="link" part="text-button" type="button" (click)="cancel()">
+    Stop waiting
+  </button>
+}

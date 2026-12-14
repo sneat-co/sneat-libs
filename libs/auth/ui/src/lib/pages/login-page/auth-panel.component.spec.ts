@@ -1,6 +1,7 @@
 import { addIcons } from 'ionicons';
 import { businessOutline } from 'ionicons/icons';
 import { AuthProviderButtonsComponent } from '@sneat/auth-ui/provider-buttons';
+import { NgTemplateOutlet } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
@@ -84,7 +85,7 @@ describe('AuthPanelComponent', () => {
     })
       .overrideComponent(AuthPanelComponent, {
         set: {
-          imports: [AuthProviderButtonsComponent],
+          imports: [NgTemplateOutlet, AuthProviderButtonsComponent],
           schemas: [CUSTOM_ELEMENTS_SCHEMA],
         },
       })

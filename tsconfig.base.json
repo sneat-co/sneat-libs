@@ -122,6 +122,12 @@
       ],
       "@sneat/structured-data/core": [
         "./libs/structured-data/src/lib/core/index.ts"
+      ],
+      "@sneat/auth-ui/web-component": [
+        "libs/auth/ui/src/web-component/index.ts"
+      ],
+      "@sneat/auth-ui/web-component/firebase": [
+        "libs/auth/ui/src/web-component/firebase/index.ts"
       ]
     },
     "noUncheckedSideEffectImports": false,
