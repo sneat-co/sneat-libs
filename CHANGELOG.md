@@ -1,3 +1,13 @@
+## 0.27.63 (2026-12-15)
+
+### 🩹 Fixes
+
+- Add AUTH_UI_CONFIG, basicAuthRoutes, login readiness state machine, email-link and SSO returnTo sanitization, and CSS custom property overrides for the sign-in Web Component. ([b091522](https://github.com/sneat-co/sneat-libs/commit/b091522))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.62 (2026-12-14)
 
 ### 🩹 Fixes
