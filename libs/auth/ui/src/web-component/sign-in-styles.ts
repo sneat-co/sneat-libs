@@ -30,7 +30,7 @@ export const sneatSignInStyles = `
   button:disabled, button[aria-disabled='true'], input:disabled { opacity: .58; }
   button:disabled, button[aria-disabled='true'] { cursor: default; }
   button:focus-visible, input:focus-visible {
-    outline: 2px solid var(--sneat-sign-in-accent, Highlight);
+    outline: 2px solid var(--sneat-sign-in-accent, var(--ion-color-primary, Highlight));
     outline-offset: 2px;
   }
   input { inline-size: 100%; }
@@ -50,8 +50,8 @@ export const sneatSignInStyles = `
   }
   .provider svg { inline-size: 1.1em; block-size: 1.1em; fill: currentColor; }
   .submit {
-    background: var(--sneat-sign-in-accent, Highlight);
-    color: var(--sneat-sign-in-accent-text, HighlightText);
+    background: var(--sneat-sign-in-accent, var(--ion-color-primary, Highlight));
+    color: var(--sneat-sign-in-accent-text, var(--ion-color-primary-contrast, HighlightText));
     font-weight: 600;
   }
   .links { display: flex; flex-wrap: wrap; column-gap: .85rem; }

@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  Injector,
   computed,
   inject,
   signal,
@@ -23,9 +24,18 @@ import {
   IonToolbar,
   NavController,
 } from '@ionic/angular';
-import { SneatAuthStateService } from '@sneat/auth-core';
-import { defer } from 'rxjs';
-import { safeAuthReturnPath } from '../login-page/safe-auth-return-path';
+import {
+  SneatAuthStateService,
+  SneatUserService,
+  isSneatAccountReady,
+} from '@sneat/auth-core';
+import { IUserRecord } from '@sneat/auth-models';
+import { Subscription, combineLatest, defer } from 'rxjs';
+import {
+  AUTH_UI_CONFIG,
+  resolvePostAuthTarget,
+  sanitizePostAuthTarget,
+} from '../login-page/auth-ui-config';
 import { AUTH_UI_LABELS, AUTH_UI_LABELS_EN } from '../../i18n/auth-ui-labels';
 
 @Component({
@@ -53,26 +63,37 @@ export class SignInFromEmailLinkPageComponent {
   protected readonly defaultLabels = AUTH_UI_LABELS_EN;
   private readonly route = inject(ActivatedRoute);
   private readonly authStateService = inject(SneatAuthStateService);
+  private readonly injector = inject(Injector);
+  private readonly authUiConfig = inject(AUTH_UI_CONFIG);
   private readonly navController = inject(NavController);
   private readonly destroyRef = inject(DestroyRef);
+  private userService?: SneatUserService;
 
   protected readonly email = signal('');
   protected readonly emailFromStorage = signal(false);
   protected readonly signInFailed = signal(false);
   protected readonly phase = signal<
-    'confirm-email' | 'signing' | 'navigating' | 'navigation-failed'
+    | 'confirm-email'
+    | 'signing'
+    | 'preparing-account'
+    | 'account-setup-failed'
+    | 'navigating'
+    | 'navigation-failed'
   >('confirm-email');
   protected readonly validEmail = computed(() =>
     /^[^\s@]+@[^\s@]+$/.test(this.email().trim()),
   );
-  private readonly returnTo = safeAuthReturnPath(
+  private readonly returnTo = sanitizePostAuthTarget(
     this.route.snapshot.queryParamMap.get('returnTo'),
   );
   protected readonly loginQueryParams = this.returnTo
     ? { returnTo: this.returnTo }
     : undefined;
+  private readyUserRecord?: IUserRecord;
+  private readinessSub?: Subscription;
 
   constructor() {
+    this.destroyRef.onDestroy(() => this.readinessSub?.unsubscribe());
     // Browser privacy settings can block localStorage. The form still accepts a typed address.
     try {
       this.email.set(globalThis.localStorage?.getItem('emailForSignIn') || '');
@@ -98,7 +119,7 @@ export class SignInFromEmailLinkPageComponent {
     defer(() => this.authStateService.signInWithEmailLink(email))
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: () => void this.continueToDestination(),
+        next: () => this.waitForAccountReadiness(),
         error: () => {
           this.phase.set('confirm-email');
           this.emailFromStorage.set(false);
@@ -107,10 +128,56 @@ export class SignInFromEmailLinkPageComponent {
       });
   }
 
+  private waitForAccountReadiness(): void {
+    const auth$ = this.authStateService.authState;
+    if (!auth$) {
+      void this.continueToDestination();
+      return;
+    }
+    this.userService ??=
+      this.injector.get(SneatUserService, null, { optional: true }) ??
+      undefined;
+    const user$ = this.userService?.userState;
+    if (!user$) {
+      void this.continueToDestination();
+      return;
+    }
+    this.readinessSub?.unsubscribe();
+    this.phase.set('preparing-account');
+    this.readinessSub = combineLatest([auth$, user$])
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(([authState, userState]) => {
+        if (isSneatAccountReady(authState, userState)) {
+          this.readyUserRecord = userState.record ?? undefined;
+          this.readinessSub?.unsubscribe();
+          this.readinessSub = undefined;
+          void this.continueToDestination();
+          return;
+        }
+        if (
+          authState.loadingPhase === 'failed' ||
+          userState.userRecordStatus === 'failed'
+        ) {
+          this.phase.set('account-setup-failed');
+        }
+      });
+  }
+
+  protected retryAccountSetup(): void {
+    this.userService?.retryUserRecordInitialization?.();
+    this.waitForAccountReadiness();
+  }
+
   protected async continueToDestination(): Promise<void> {
     this.phase.set('navigating');
+    const target = resolvePostAuthTarget({
+      explicitReturnTo: this.returnTo,
+      config: this.authUiConfig,
+      userRecord: this.readyUserRecord,
+      defaultFallback: () => '/',
+    });
     try {
-      if (await this.navController.navigateRoot(this.returnTo ?? '/')) return;
+      if (await this.navController.navigateRoot(target)) return;
     } catch {
       // Show a navigation retry; the email link was already used successfully.
     }

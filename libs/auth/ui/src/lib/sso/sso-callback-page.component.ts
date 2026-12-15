@@ -27,7 +27,11 @@ import {
   ssoBrowserBindingStorageKey,
   ssoLoginReturnToStorageKey,
 } from './sso.models';
-import { safeAuthReturnPath } from '../pages/login-page/safe-auth-return-path';
+import {
+  AUTH_UI_CONFIG,
+  resolvePostAuthTarget,
+  sanitizePostAuthTarget,
+} from '../pages/login-page/auth-ui-config';
 
 @Component({
   selector: 'sneat-sso-callback-page',
@@ -53,6 +57,7 @@ export class SsoCallbackPageComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly sso = inject(SsoApiService);
   private readonly auth = inject(SneatAuthStateService);
+  private readonly authUiConfig = inject(AUTH_UI_CONFIG);
 
   protected readonly error = signal<string | undefined>(undefined);
   protected readonly returnTo = signal<string | undefined>(undefined);
@@ -63,7 +68,9 @@ export class SsoCallbackPageComponent implements OnInit {
 
   private async finishSignIn(): Promise<void> {
     this.returnTo.set(
-      safeAuthReturnPath(sessionStorage.getItem(ssoLoginReturnToStorageKey)),
+      sanitizePostAuthTarget(
+        sessionStorage.getItem(ssoLoginReturnToStorageKey),
+      ),
     );
     const code = this.route.snapshot.queryParamMap.get('code');
     if (!code) {
@@ -93,7 +100,12 @@ export class SsoCallbackPageComponent implements OnInit {
           'The signed-in Firebase user did not match the linked Sneat user.',
         );
       }
-      await this.router.navigateByUrl(returnTo ?? '/', { replaceUrl: true });
+      const target = resolvePostAuthTarget({
+        explicitReturnTo: returnTo,
+        config: this.authUiConfig,
+        defaultFallback: () => '/',
+      });
+      await this.router.navigateByUrl(target, { replaceUrl: true });
     } catch (error) {
       this.error.set(ssoErrorMessage(error));
     }
