@@ -1,7 +1,13 @@
 <ion-header>
   <ion-toolbar color="light">
     <ion-buttons slot="start">
-      <ion-back-button defaultHref="/" />
+      @if (backMode === 'document') {
+        <ion-button [href]="backHref" [attr.href]="backHref" aria-label="Back">
+          <ion-icon slot="icon-only" name="arrow-back-outline" />
+        </ion-button>
+      } @else {
+        <ion-back-button [defaultHref]="backHref" />
+      }
     </ion-buttons>
     <ion-title>{{ L().loginTitle(appTitle) }}</ion-title>
   </ion-toolbar>
@@ -25,21 +31,36 @@
     </ion-card>
   }
 
-  @if (!showAccountChoice()) {
+  @if (
+    showSneatAccountLead &&
+    !showAccountChoice() &&
+    !showSpinner() &&
+    !isNavigationFailed()
+  ) {
     <p style="text-align: center; font-size: smaller">
       <ion-text color="medium">{{ L().signInWithSneatAccount }}</ion-text>
     </p>
   }
 
-  @if (
-    isAuthenticating() ||
-    isPreparingFreshAccount() ||
-    isRedirectingAfterFreshSignIn()
-  ) {
+  @if (showSpinner()) {
     <ion-card>
       <ion-card-content class="ion-text-center ion-padding">
         <ion-spinner name="lines" />
         <p class="ion-no-margin ion-padding-top">{{ L().signingYouIn }}</p>
+      </ion-card-content>
+    </ion-card>
+  } @else if (isNavigationFailed()) {
+    <ion-card class="account-choice-card">
+      <ion-card-content class="ion-text-center ion-padding">
+        <p role="alert">
+          {{
+            L().emailLinkNavigationFailed ??
+              defaultLabels.emailLinkNavigationFailed
+          }}
+        </p>
+        <ion-button expand="block" (click)="retryNavigation()">
+          {{ L().tryAgain }}
+        </ion-button>
       </ion-card-content>
     </ion-card>
   } @else if (showAccountChoice()) {
@@ -87,12 +108,20 @@
     />
   }
 
-  <p style="text-align: center; font-size: smaller">
-    <ion-text color="medium">
-      {{ L().helpLead }}
-      <a href="mailto:help@sneat.app?subject=Problem+with+login+at+Sneat.app"
-        >help&#64;sneat.app</a
-      >
-    </ion-text>
-  </p>
+  @if (supportEmail) {
+    <p style="text-align: center; font-size: smaller">
+      <ion-text color="medium">
+        {{ L().helpLead }}
+        <a
+          [href]="
+            'mailto:' +
+            supportEmail +
+            '?subject=Problem+with+login+at+' +
+            appTitle
+          "
+          >{{ supportEmail }}</a
+        >
+      </ion-text>
+    </p>
+  }
 </ion-content>

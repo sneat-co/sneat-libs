@@ -4,7 +4,13 @@ import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { SneatAuthStateService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
-import { Subject, of, throwError } from 'rxjs';
+import { Subject, BehaviorSubject, of, throwError } from 'rxjs';
+import {
+  ISneatAuthState,
+  ISneatUserState,
+  SneatUserService,
+} from '@sneat/auth-core';
+import { provideAuthUiConfig } from '../login-page/auth-ui-config';
 import { SignInFromEmailLinkPageComponent } from './sign-in-from-email-link-page.component';
 
 describe('SignInFromEmailLinkPageComponent', () => {
@@ -130,5 +136,81 @@ describe('SignInFromEmailLinkPageComponent', () => {
     root.querySelector('ion-button')?.click();
     expect(navigateRoot).toHaveBeenCalledTimes(2);
     expect(signInWithEmailLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for matching account readiness and uses AUTH_UI_CONFIG postAuthFallback when returnTo is absent', async () => {
+    const authState$ = new BehaviorSubject<ISneatAuthState>({
+      status: 'notAuthenticated',
+      loadingPhase: 'ready',
+    });
+    const userState$ = new BehaviorSubject<ISneatUserState>({
+      status: 'notAuthenticated',
+    });
+    const retryUserRecordInitialization = vi.fn();
+
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [SignInFromEmailLinkPageComponent],
+      providers: [
+        provideAuthUiConfig({ postAuthFallback: () => '/app' }),
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { queryParamMap: convertToParamMap({}) } },
+        },
+        { provide: ErrorLogger, useValue: { logError } },
+        {
+          provide: SneatAuthStateService,
+          useValue: { signInWithEmailLink, authState: authState$.asObservable() },
+        },
+        {
+          provide: SneatUserService,
+          useValue: {
+            userState: userState$.asObservable(),
+            retryUserRecordInitialization,
+          },
+        },
+        { provide: NavController, useValue: { navigateRoot } },
+      ],
+    })
+      .overrideComponent(SignInFromEmailLinkPageComponent, {
+        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      })
+      .compileComponents();
+
+    const root = create();
+    typeEmail(root, 'member@example.com');
+    submit(root);
+
+    // Not ready yet -> does not navigate prematurely.
+    expect(navigateRoot).not.toHaveBeenCalled();
+    expect(root.textContent).toContain('Preparing your account');
+
+    const user = { uid: 'u1', isAnonymous: false } as ISneatAuthState['user'];
+    authState$.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 't1',
+      user,
+    });
+    userState$.next({
+      status: 'authenticated',
+      user: user as ISneatUserState['user'],
+      userRecordStatus: 'failed',
+    });
+    fixture.detectChanges();
+    expect(navigateRoot).not.toHaveBeenCalled();
+    expect(root.querySelector('[role=alert]')).toBeTruthy();
+
+    root.querySelector('ion-button')?.click();
+    expect(retryUserRecordInitialization).toHaveBeenCalledOnce();
+
+    userState$.next({
+      status: 'authenticated',
+      user: user as ISneatUserState['user'],
+      record: { title: 'Member' },
+      userRecordStatus: 'ready',
+    });
+    fixture.detectChanges();
+    expect(navigateRoot).toHaveBeenCalledExactlyOnceWith('/app');
   });
 });

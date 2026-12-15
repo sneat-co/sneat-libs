@@ -43,8 +43,7 @@ export const ssoRoutes: Routes = [
   },
 ];
 
-export const authRoutes: Routes = [
-  ...ssoRoutes,
+export const basicAuthRoutes: Routes = [
   {
     path: 'login',
     loadComponent: () =>
@@ -60,6 +59,8 @@ export const authRoutes: Routes = [
       ),
   },
 ];
+
+export const authRoutes: Routes = [...ssoRoutes, ...basicAuthRoutes];
 
 @NgModule({
   imports: [RouterModule.forChild(authRoutes)],

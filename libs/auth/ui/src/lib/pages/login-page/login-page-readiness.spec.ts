@@ -534,4 +534,293 @@ describe('LoginPageComponent persisted record readiness', () => {
       'Sign in with company SSO',
     );
   });
+
+  it('does not flash account choice when ionViewWillEnter fires right after ngOnInit starts a redirect', () => {
+    markLoginRedirectIntent('/reports');
+    const user = { uid: 'buyer', isAnonymous: false } as ISneatAuthState['user'];
+    authState.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 'buyer-token',
+      user,
+    });
+    userState.next({
+      status: 'authenticated',
+      user: user as ISneatUserState['user'],
+      record: { title: 'Buyer' },
+      userRecordStatus: 'ready',
+    });
+    create(false);
+    fixture.componentInstance.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(navigateRoot).toHaveBeenCalledExactlyOnceWith('/reports');
+    expect(fixture.nativeElement.textContent).toContain('Signing you in');
+    expect(fixture.nativeElement.textContent).not.toContain('Use another account');
+    clearLoginRedirectIntent();
+  });
+
+  it('ignores stale outgoing-UID emissions during reLogin and restores previous state if signOut fails', async () => {
+    const signOut = TestBed.inject(SneatAuthStateService)
+      .signOut as ReturnType<typeof vi.fn>;
+    let rejectSignOut!: (err: Error) => void;
+    signOut.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => (rejectSignOut = reject)),
+    );
+
+    const user = { uid: 'old-user', isAnonymous: false } as ISneatAuthState['user'];
+    authState.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 'old-token',
+      user,
+    });
+    userState.next({
+      status: 'authenticated',
+      user: user as ISneatUserState['user'],
+      record: { title: 'Old' },
+      userRecordStatus: 'failed',
+    });
+    create(false);
+
+    const useAnother = Array.from(
+      fixture.nativeElement.querySelectorAll('ion-button'),
+    ).find((b) => b.textContent.includes('Use another account'));
+    useAnother?.click();
+    fixture.detectChanges();
+
+    // Intervening emission for the outgoing user must NOT be treated as a fresh sign-in.
+    authState.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 'old-token',
+      user,
+    });
+    fixture.detectChanges();
+    expect(navigateRoot).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Signing you in');
+
+    rejectSignOut(new Error('network error'));
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    // Restores existing-needs-recovery (not existing-ready) because record was never ready.
+    expect(navigateRoot).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Use another account');
+    expect(fixture.nativeElement.textContent).not.toContain('Continue to Sneat');
+  });
+
+  it('recovers cleanly when navigateRoot returns false or rejects', async () => {
+    navigateRoot.mockResolvedValueOnce(false);
+    create();
+    signedInState('ready');
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeTruthy();
+    const retry = Array.from(
+      fixture.nativeElement.querySelectorAll('ion-button'),
+    ).find((b) => b.textContent.includes('Try again'));
+    expect(retry).toBeTruthy();
+
+    navigateRoot.mockResolvedValueOnce(true);
+    retry?.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(navigateRoot).toHaveBeenCalledTimes(2);
+    expect(fixture.nativeElement.textContent).toContain('Signing you in');
+  });
+});
+
+describe('LoginPageComponent AUTH_UI_CONFIG single-product mode', () => {
+  let fixture: ComponentFixture<LoginPageComponent>;
+  let authState: BehaviorSubject<ISneatAuthState>;
+  let userState: BehaviorSubject<ISneatUserState>;
+  let navigateRoot: ReturnType<typeof vi.fn>;
+  let queryParams: Record<string, string>;
+
+  async function setup(
+    configOverrides: Parameters<typeof import('./auth-ui-config').provideAuthUiConfig>[0],
+  ): Promise<void> {
+    const { provideAuthUiConfig } = await import('./auth-ui-config');
+    authState = new BehaviorSubject<ISneatAuthState>({
+      status: 'authenticating',
+      loadingPhase: 'checking-session',
+    });
+    userState = new BehaviorSubject<ISneatUserState>({
+      status: 'authenticating',
+    });
+    navigateRoot = vi.fn().mockResolvedValue(true);
+    queryParams = {};
+
+    await TestBed.configureTestingModule({
+      imports: [LoginPageComponent],
+      providers: [
+        provideRouter([]),
+        provideAuthUiConfig(configOverrides),
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParams } } },
+        {
+          provide: SneatAuthStateService,
+          useValue: {
+            authState: authState.asObservable(),
+            authStatus: of('authenticating'),
+            authUser: of(undefined),
+            pendingCredentialLinkChanges: of(undefined),
+            signInFailureChanges: of(undefined),
+            dismissSignInFailure: vi.fn(),
+            reportSignInFailure: vi.fn(),
+            signOut: vi.fn().mockResolvedValue(undefined),
+            signInWith: vi.fn(),
+          },
+        },
+        {
+          provide: SneatUserService,
+          useValue: {
+            userState: userState.asObservable(),
+            retryUserRecordInitialization: vi.fn(),
+          },
+        },
+        { provide: SNEAT_FIREBASE_AUTH, useValue: {} },
+        { provide: SneatApiService, useValue: { postAsAnonymous: () => NEVER } },
+        { provide: UserRecordService, useValue: { initUserRecord: () => NEVER } },
+        { provide: ToastController, useValue: { create: vi.fn() } },
+        { provide: RANDOM_ID_OPTIONS, useValue: { len: 9 } },
+        { provide: TelegramLoginConfig, useValue: { botID: '' } },
+        { provide: NavController, useValue: { navigateRoot } },
+        {
+          provide: ErrorLogger,
+          useValue: {
+            logError: vi.fn(),
+            logErrorHandler: vi.fn().mockReturnValue(() => undefined),
+          },
+        },
+        { provide: AnalyticsService, useValue: { logEvent: vi.fn() } },
+        { provide: APP_INFO, useValue: { appTitle: 'CommittedMe' } },
+      ],
+    }).compileComponents();
+  }
+
+  it('auto-continues existing ready session to postAuthFallback, hides Sneat copy and support email, and uses document back link', async () => {
+    await setup({
+      postAuthFallback: () => '/app',
+      autoContinueExistingSession: true,
+      backHref: '/',
+      backMode: 'document',
+      copy: { showSneatAccountLead: false, supportEmail: null },
+    });
+    const user = { uid: 'u1', isAnonymous: false } as ISneatAuthState['user'];
+    authState.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 't1',
+      user,
+    });
+    userState.next({
+      status: 'authenticated',
+      user: user as ISneatUserState['user'],
+      record: {
+        title: 'Alex',
+        spaces: { vaoyj: { type: 'family', title: 'Family' } },
+      },
+      userRecordStatus: 'ready',
+    });
+
+    fixture = TestBed.createComponent(LoginPageComponent);
+    fixture.detectChanges();
+
+    expect(navigateRoot).toHaveBeenCalledExactlyOnceWith('/app');
+    expect(fixture.nativeElement.textContent).not.toContain('Use another account');
+    expect(fixture.nativeElement.textContent).not.toContain('Sneat account');
+    expect(fixture.nativeElement.textContent).not.toContain('help@sneat.app');
+    const backBtn = fixture.nativeElement.querySelector(
+      'ion-header ion-button',
+    ) as (HTMLElement & { href?: string }) | null;
+    expect(backBtn).toBeTruthy();
+    expect(backBtn?.getAttribute('href') || backBtn?.href).toBe('/');
+    expect(
+      fixture.nativeElement.querySelector('ion-header ion-back-button'),
+    ).toBeNull();
+  });
+
+  it('shows recovery card when autoContinueExistingSession is enabled but account setup failed', async () => {
+    await setup({
+      postAuthFallback: () => '/app',
+      autoContinueExistingSession: true,
+      copy: { showSneatAccountLead: false, supportEmail: null },
+    });
+    const user = { uid: 'u1', isAnonymous: false } as ISneatAuthState['user'];
+    authState.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 't1',
+      user,
+    });
+    userState.next({
+      status: 'authenticated',
+      user: user as ISneatUserState['user'],
+      record: { title: 'Alex' },
+      userRecordStatus: 'failed',
+    });
+
+    fixture = TestBed.createComponent(LoginPageComponent);
+    fixture.detectChanges();
+
+    expect(navigateRoot).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Use another account');
+    expect(fixture.nativeElement.textContent).toContain('Retry account setup');
+  });
+
+  it('honors ?switch=1 and consumes it so the newly signed-in account auto-continues to /app', async () => {
+    await setup({
+      postAuthFallback: () => '/app',
+      autoContinueExistingSession: true,
+    });
+    queryParams['switch'] = '1';
+    queryParams['returnTo'] = '/app/login'; // rejected as auth entry target -> falls back to /app
+    const user1 = { uid: 'u1', isAnonymous: false } as ISneatAuthState['user'];
+    authState.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 't1',
+      user: user1,
+    });
+    userState.next({
+      status: 'authenticated',
+      user: user1 as ISneatUserState['user'],
+      record: { title: 'Account 1' },
+      userRecordStatus: 'ready',
+    });
+
+    fixture = TestBed.createComponent(LoginPageComponent);
+    fixture.detectChanges();
+    expect(navigateRoot).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Use another account');
+
+    const useAnother = Array.from(
+      fixture.nativeElement.querySelectorAll('ion-button'),
+    ).find((b) => b.textContent.includes('Use another account'));
+    useAnother?.click();
+    authState.next({ status: 'notAuthenticated', loadingPhase: 'ready' });
+    userState.next({ status: 'notAuthenticated' });
+    fixture.detectChanges();
+
+    const user2 = { uid: 'u2', isAnonymous: false } as ISneatAuthState['user'];
+    authState.next({
+      status: 'authenticated',
+      loadingPhase: 'ready',
+      token: 't2',
+      user: user2,
+    });
+    userState.next({
+      status: 'authenticated',
+      user: user2 as ISneatUserState['user'],
+      record: { title: 'Account 2' },
+      userRecordStatus: 'ready',
+    });
+    fixture.detectChanges();
+
+    expect(navigateRoot).toHaveBeenCalledExactlyOnceWith('/app');
+  });
 });

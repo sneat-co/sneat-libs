@@ -10,6 +10,17 @@
   <ion-card>
     <ion-card-content>
       @switch (phase()) {
+        @case ('preparing-account') {
+          <p role="status">{{ L().preparingAccount }}</p>
+        }
+        @case ('account-setup-failed') {
+          <ion-text color="danger">
+            <p role="alert">{{ L().accountSetupFailed }}</p>
+          </ion-text>
+          <ion-button (click)="retryAccountSetup()">{{
+            L().retryAccountSetup
+          }}</ion-button>
+        }
         @case ('navigating') {
           <p role="status">{{ L().signingIn }}</p>
         }
