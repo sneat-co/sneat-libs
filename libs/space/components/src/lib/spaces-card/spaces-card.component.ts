@@ -47,6 +47,10 @@ import {
   SneatUserService,
 } from '@sneat/auth-core';
 import { SpacesListComponent } from '../spaces-list';
+import {
+  EXCLUDED_PARENT_SPACE_IDS,
+  isSpaceVisibleForParentFilter,
+} from '../space-visibility-filter';
 
 const pendingSpaceCreationStorageKeyPrefix = 'sneat.pending-space-creation.v1:';
 /** A guest's typed name is kept only for a sign-in round trip. */
@@ -352,6 +356,16 @@ export class SpacesCardComponent implements OnInit {
   /** Narrows group spaces and tags new groups with a product-specific purpose. */
   @Input() groupKind?: GroupKind;
 
+  /** When set, lists only child Spaces of this parent Space (e.g. `committedme`). */
+  @Input() parentSpaceID?: string;
+
+  /** Overrides the default excluded parent Space IDs (defaults to `EXCLUDED_PARENT_SPACE_IDS`). */
+  @Input() excludedParentSpaceIDs?: readonly string[];
+
+  private readonly defaultExcludedParentSpaceIDs = inject(
+    EXCLUDED_PARENT_SPACE_IDS,
+  );
+
   /**
    * Whether the card offers its quick-add form. A product whose spaces are
    * created by a registration flow (decision 0006) passes false and offers
@@ -393,12 +407,18 @@ export class SpacesCardComponent implements OnInit {
     if (!record) {
       return undefined;
     }
+    const filterOptions = {
+      parentSpaceID: this.parentSpaceID,
+      excludedParentSpaceIDs:
+        this.excludedParentSpaceIDs ?? this.defaultExcludedParentSpaceIDs,
+    };
     return Object.entries(record.spaces ?? {})
       .map(([id, brief]) => ({ id, brief }))
       .filter(
         ({ brief }) =>
           (!this.spaceType || brief.type === this.spaceType) &&
-          (!this.groupKind || brief.groupKind === this.groupKind),
+          (!this.groupKind || brief.groupKind === this.groupKind) &&
+          isSpaceVisibleForParentFilter(brief.parentSpaceID, filterOptions),
       )
       .sort((a, b) => (a.brief.title > b.brief.title ? 1 : -1));
   });
@@ -414,6 +434,7 @@ export class SpacesCardComponent implements OnInit {
         title: brief.title,
         type: brief.type,
         groupKind: brief.groupKind,
+        ...(brief.parentSpaceID ? { parentSpaceID: brief.parentSpaceID } : {}),
         roles: brief.roles,
       },
     })),

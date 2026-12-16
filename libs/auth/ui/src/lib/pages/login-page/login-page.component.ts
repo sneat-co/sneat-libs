@@ -24,6 +24,7 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import {
+  AUTH_LOGIN_PATH,
   ILoginEventsHandler,
   ISneatAuthState,
   LoginEventsHandler,
@@ -111,6 +112,7 @@ export class LoginPageComponent extends SneatBaseComponent implements OnInit {
   private readonly userService = inject(SneatUserService);
   private readonly authStateService = inject(SneatAuthStateService);
   private readonly authUiConfig = inject(AUTH_UI_CONFIG);
+  private readonly loginPath = inject(AUTH_LOGIN_PATH);
   private appInfo = inject<IAppInfo>(APP_INFO);
   protected readonly L = inject(AUTH_UI_LABELS);
   protected readonly defaultLabels = AUTH_UI_LABELS_EN;
@@ -295,12 +297,18 @@ export class LoginPageComponent extends SneatBaseComponent implements OnInit {
 
   private refreshRedirectTarget(): void {
     const hashTarget = location.hash.startsWith('#/')
-      ? sanitizePostAuthTarget(location.hash.substring(1))
+      ? sanitizePostAuthTarget(location.hash.substring(1), this.loginPath)
       : undefined;
     this.redirectTo =
       hashTarget ||
-      sanitizePostAuthTarget(this.route.snapshot.queryParams['returnTo']) ||
-      sanitizePostAuthTarget(this.loginRedirectIntent?.returnTo);
+      sanitizePostAuthTarget(
+        this.route.snapshot.queryParams['returnTo'],
+        this.loginPath,
+      ) ||
+      sanitizePostAuthTarget(
+        this.loginRedirectIntent?.returnTo,
+        this.loginPath,
+      );
   }
 
   private isSessionChecking(authState: ISneatAuthState): boolean {
@@ -460,6 +468,7 @@ export class LoginPageComponent extends SneatBaseComponent implements OnInit {
     return resolvePostAuthTarget({
       explicitReturnTo: this.redirectTo,
       config: this.authUiConfig,
+      loginPath: this.loginPath,
       userRecord,
       defaultFallback: (record) => this.defaultSneatDestination(record),
     });

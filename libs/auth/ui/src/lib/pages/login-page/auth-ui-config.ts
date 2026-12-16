@@ -1,4 +1,5 @@
 import { InjectionToken, Provider } from '@angular/core';
+import { normalizeAuthLoginPath } from '@sneat/auth-core';
 import { IUserRecord } from '@sneat/auth-models';
 import { safeAuthReturnPath } from './safe-auth-return-path';
 
@@ -58,9 +59,22 @@ export function provideAuthUiConfig(config: AuthUiConfig): Provider {
 const AUTH_ENTRY_RETURN_PATH =
   /^\/(?:login|app\/login|signed-out|sign-in-from-email-link|sso|sso\/callback)\/?$/i;
 
-export function isAuthEntryReturnPath(path: string): boolean {
+export function isAuthEntryReturnPath(
+  path: string,
+  customLoginPath?: string,
+): boolean {
   const pathname = path.split(/[?#]/, 1)[0];
-  return AUTH_ENTRY_RETURN_PATH.test(pathname);
+  if (AUTH_ENTRY_RETURN_PATH.test(pathname)) {
+    return true;
+  }
+  if (customLoginPath) {
+    const normalizedCustom = normalizeAuthLoginPath(customLoginPath);
+    const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+    if (normalizedPath.toLowerCase() === normalizedCustom.toLowerCase()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -69,15 +83,17 @@ export function isAuthEntryReturnPath(path: string): boolean {
  */
 export function sanitizePostAuthTarget(
   value: string | null | undefined,
+  customLoginPath?: string,
 ): string | undefined {
   const safe = safeAuthReturnPath(value);
-  if (!safe || isAuthEntryReturnPath(safe)) return undefined;
+  if (!safe || isAuthEntryReturnPath(safe, customLoginPath)) return undefined;
   return safe;
 }
 
 export interface ResolvePostAuthTargetOptions {
   readonly explicitReturnTo?: string | null;
   readonly config?: AuthUiConfig;
+  readonly loginPath?: string;
   readonly userRecord?: IUserRecord;
   readonly defaultFallback: (userRecord?: IUserRecord) => string;
 }
@@ -89,12 +105,16 @@ export interface ResolvePostAuthTargetOptions {
 export function resolvePostAuthTarget(
   options: ResolvePostAuthTargetOptions,
 ): string {
-  const explicit = sanitizePostAuthTarget(options.explicitReturnTo);
+  const explicit = sanitizePostAuthTarget(
+    options.explicitReturnTo,
+    options.loginPath,
+  );
   if (explicit) return explicit;
   if (options.config?.postAuthFallback) {
     return (
       sanitizePostAuthTarget(
         options.config.postAuthFallback(options.userRecord),
+        options.loginPath,
       ) ?? '/'
     );
   }

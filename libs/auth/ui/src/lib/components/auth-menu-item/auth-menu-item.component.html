@@ -10,7 +10,7 @@
     <ion-label>{{ L().loading }}</ion-label>
   </ion-item>
 } @else if ($isAuthenticating()) {
-  <ion-item data-testid="authenticating" routerLink="login">
+  <ion-item data-testid="authenticating" [routerLink]="loginPath">
     <ion-icon slot="start" name="person-circle-outline" />
     <ion-label>{{ L().authenticating }}</ion-label>
     <ion-buttons slot="end">
@@ -23,7 +23,7 @@
   </ion-item>
 }
 @if ($authStatus() === 'notAuthenticated') {
-  <ion-item routerLink="/login" tappable="true">
+  <ion-item [routerLink]="loginPath" tappable="true">
     <ion-icon slot="start" name="person-circle-outline" />
     <ion-label color="primary"> {{ L().pleaseSignIn }}</ion-label>
   </ion-item>

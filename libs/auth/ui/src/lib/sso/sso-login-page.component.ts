@@ -26,6 +26,7 @@ import {
   IonToolbar,
 } from '@ionic/angular';
 import { firstValueFrom } from 'rxjs';
+import { AUTH_LOGIN_PATH } from '@sneat/auth-core';
 import { SsoApiService } from './sso-api.service';
 import { ssoErrorMessage } from './sso-errors';
 import { AUTH_UI_LABELS } from '../i18n/auth-ui-labels';
@@ -62,6 +63,7 @@ import { safeAuthReturnPath } from '../pages/login-page/safe-auth-return-path';
 })
 export class SsoLoginPageComponent implements OnInit {
   protected readonly L = inject(AUTH_UI_LABELS);
+  protected readonly loginPath = inject(AUTH_LOGIN_PATH);
   private readonly route = inject(ActivatedRoute);
   private readonly locationStrategy = inject(LocationStrategy);
   private readonly sso = inject(SsoApiService);
@@ -106,10 +108,10 @@ export class SsoLoginPageComponent implements OnInit {
     // `/login` is a separate application entry point in consuming Sneat apps.
     // Force a document navigation so Ionic does not treat it as an in-app
     // route and leave an empty router outlet.
-    const login = new URL('/login', location.origin);
+    const login = new URL(this.loginPath, location.origin);
     try {
       const target = new URL(
-        this.locationStrategy.prepareExternalUrl('/login'),
+        this.locationStrategy.prepareExternalUrl(this.loginPath),
         login.origin,
       );
       if (
