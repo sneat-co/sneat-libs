@@ -1,3 +1,13 @@
+## 0.27.64 (2026-12-16)
+
+### 🩹 Fixes
+
+- Add configurable AUTH_LOGIN_PATH and createLoginRedirectGuard/createLoginRedirectRoute to @sneat/auth-core and @sneat/auth-ui, add parentSpaceID to IUserSpaceBrief, and exclude product-owned child Spaces (committedme) from generic SpacesMenuComponent and SpacesCardComponent by default. ([713b8e3](https://github.com/sneat-co/sneat-libs/commit/713b8e3))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.63 (2026-12-15)
 
 ### 🩹 Fixes
