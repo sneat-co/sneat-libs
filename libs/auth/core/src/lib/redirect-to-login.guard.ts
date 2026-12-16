@@ -21,7 +21,11 @@ export function normalizeAuthLoginPath(
   if (withLeading.startsWith('//')) {
     return DEFAULT_AUTH_LOGIN_PATH;
   }
-  const stripped = withLeading.replace(/\/+$/, '');
+  let end = withLeading.length;
+  while (end > 0 && withLeading.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  const stripped = withLeading.slice(0, end);
   return stripped || DEFAULT_AUTH_LOGIN_PATH;
 }
 

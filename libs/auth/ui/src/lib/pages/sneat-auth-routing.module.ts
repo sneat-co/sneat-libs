@@ -68,8 +68,16 @@ export function createLoginRedirectRoute(
   fromPath: string,
   targetPath: string,
 ): Route {
+  let start = 0;
+  let end = fromPath.length;
+  while (start < end && fromPath.charCodeAt(start) === 47) {
+    start += 1;
+  }
+  while (end > start && fromPath.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
   return {
-    path: fromPath.replace(/^\/+|\/+$/g, ''),
+    path: fromPath.slice(start, end),
     canActivate: [createLoginRedirectGuard(targetPath)],
     loadComponent: () =>
       import('./login-page/login-page.component').then(

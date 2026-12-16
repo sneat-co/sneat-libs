@@ -69,7 +69,11 @@ export function isAuthEntryReturnPath(
   }
   if (customLoginPath) {
     const normalizedCustom = normalizeAuthLoginPath(customLoginPath);
-    const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+    let end = pathname.length;
+    while (end > 0 && pathname.charCodeAt(end - 1) === 47) {
+      end -= 1;
+    }
+    const normalizedPath = pathname.slice(0, end) || '/';
     if (normalizedPath.toLowerCase() === normalizedCustom.toLowerCase()) {
       return true;
     }
