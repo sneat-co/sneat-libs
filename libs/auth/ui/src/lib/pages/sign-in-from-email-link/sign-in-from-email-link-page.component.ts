@@ -25,6 +25,7 @@ import {
   NavController,
 } from '@ionic/angular';
 import {
+  AUTH_LOGIN_PATH,
   SneatAuthStateService,
   SneatUserService,
   isSneatAccountReady,
@@ -60,6 +61,7 @@ import { AUTH_UI_LABELS, AUTH_UI_LABELS_EN } from '../../i18n/auth-ui-labels';
 })
 export class SignInFromEmailLinkPageComponent {
   protected readonly L = inject(AUTH_UI_LABELS);
+  protected readonly loginPath = inject(AUTH_LOGIN_PATH);
   protected readonly defaultLabels = AUTH_UI_LABELS_EN;
   private readonly route = inject(ActivatedRoute);
   private readonly authStateService = inject(SneatAuthStateService);
@@ -85,6 +87,7 @@ export class SignInFromEmailLinkPageComponent {
   );
   private readonly returnTo = sanitizePostAuthTarget(
     this.route.snapshot.queryParamMap.get('returnTo'),
+    this.loginPath,
   );
   protected readonly loginQueryParams = this.returnTo
     ? { returnTo: this.returnTo }
@@ -173,6 +176,7 @@ export class SignInFromEmailLinkPageComponent {
     const target = resolvePostAuthTarget({
       explicitReturnTo: this.returnTo,
       config: this.authUiConfig,
+      loginPath: this.loginPath,
       userRecord: this.readyUserRecord,
       defaultFallback: () => '/',
     });

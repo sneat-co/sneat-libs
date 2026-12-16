@@ -1,7 +1,7 @@
 <ion-header>
   <ion-toolbar color="light">
     <ion-buttons slot="start">
-      <ion-back-button defaultHref="/login" />
+      <ion-back-button [defaultHref]="loginPath" />
     </ion-buttons>
     <ion-title>{{ L().emailLinkTitle }}</ion-title>
   </ion-toolbar>
@@ -67,7 +67,7 @@
               </ion-text>
               <ion-button
                 fill="clear"
-                routerLink="/login"
+                [routerLink]="loginPath"
                 [queryParams]="loginQueryParams"
                 >{{ L().getSignInLink }}</ion-button
               >

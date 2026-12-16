@@ -1,7 +1,7 @@
 <ion-header>
   <ion-toolbar color="light">
     <ion-buttons slot="start"
-      ><ion-back-button defaultHref="/login"
+      ><ion-back-button [defaultHref]="loginPath"
     /></ion-buttons>
     <ion-title>{{ L().ssoTitle }}</ion-title>
   </ion-toolbar>

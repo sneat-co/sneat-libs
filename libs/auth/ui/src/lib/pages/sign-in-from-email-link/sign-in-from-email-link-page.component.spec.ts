@@ -117,7 +117,10 @@ describe('SignInFromEmailLinkPageComponent', () => {
     expect(root.querySelector('[role=alert]')?.textContent).toContain(
       'Check your email address and try again',
     );
-    expect(root.querySelector('[routerLink="/login"]')).toBeTruthy();
+    const retryLink = Array.from(root.querySelectorAll('ion-button')).find(
+      (btn) => (btn as HTMLElement & { routerLink?: string }).routerLink === '/login',
+    );
+    expect(retryLink).toBeTruthy();
     expect(root.textContent).not.toContain('SDK details');
     expect(logError).not.toHaveBeenCalled();
     expect(navigateRoot).not.toHaveBeenCalled();

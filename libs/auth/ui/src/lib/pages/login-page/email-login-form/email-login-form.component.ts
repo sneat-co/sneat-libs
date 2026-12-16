@@ -30,6 +30,7 @@ import {
 } from '@ionic/angular';
 import { SneatApiService } from '@sneat/api';
 import {
+  AUTH_LOGIN_PATH,
   SneatAuthStateService,
   SneatUserService,
 } from '@sneat/auth-core';
@@ -78,6 +79,7 @@ import {
 })
 export class EmailLoginFormComponent implements OnInit {
   readonly returnTo = input<string | undefined>();
+  private readonly loginPath = inject(AUTH_LOGIN_PATH);
   /**
    * Which tab the form opens on. Defaults to 'sign-in' because most visitors are
    * returning users; pass 'sign-up' to open on the registration tab.
@@ -391,7 +393,7 @@ export class EmailLoginFormComponent implements OnInit {
   }
 
   private passwordResetReturnUrl(): string {
-    const returnPath = safeAuthReturnPath(this.returnTo()) ?? '/login';
+    const returnPath = safeAuthReturnPath(this.returnTo()) ?? this.loginPath;
     return new URL(`./${returnPath.slice(1)}`, this.safeReturnBase()).toString();
   }
 

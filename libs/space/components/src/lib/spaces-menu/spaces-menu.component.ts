@@ -23,6 +23,10 @@ import {
   zipMapBriefsWithIDs,
 } from '@sneat/space-models';
 import { ClassName, SneatBaseComponent } from '@sneat/ui';
+import {
+  EXCLUDED_PARENT_SPACE_IDS,
+  isSpaceVisibleForParentFilter,
+} from '../space-visibility-filter';
 import { SpacesListComponent } from '../spaces-list';
 
 @Component({
@@ -45,6 +49,13 @@ export class SpacesMenuComponent extends SneatBaseComponent {
 
   readonly spacesLabel = input('Spaces');
   readonly pathPrefix = input('/space');
+  readonly parentSpaceID = input<string | undefined>(undefined);
+  readonly excludedParentSpaceIDs = input<readonly string[] | undefined>(
+    undefined,
+  );
+  private readonly defaultExcludedParentSpaceIDs = inject(
+    EXCLUDED_PARENT_SPACE_IDS,
+  );
 
   // TODO: Skipped for migration because:
   //  This input is used in a control flow expression (e.g. `@if` or `*ngIf`)
@@ -59,11 +70,19 @@ export class SpacesMenuComponent extends SneatBaseComponent {
 
   protected readonly $spacesToShow = computed<ISpaceContext[]>(() => {
     const userSpaces = this.$userSpaces();
+    const filterOptions = {
+      parentSpaceID: this.parentSpaceID(),
+      excludedParentSpaceIDs:
+        this.excludedParentSpaceIDs() ?? this.defaultExcludedParentSpaceIDs,
+    };
+    const filteredByParent = userSpaces?.filter((t) =>
+      isSpaceVisibleForParentFilter(t.brief?.parentSpaceID, filterOptions),
+    );
     const spaces =
       (this.spaceType
-        ? userSpaces?.filter((t) => t.type === this.spaceType)
-        : userSpaces) || [];
-    if (!this.spaceType) {
+        ? filteredByParent?.filter((t) => t.type === this.spaceType)
+        : filteredByParent) || [];
+    if (!this.spaceType && !this.parentSpaceID()) {
       const addPseudoSpace = (type: 'family' | 'personal'): void => {
         if (!spaces.some((t) => t.type === type)) {
           spaces.push({

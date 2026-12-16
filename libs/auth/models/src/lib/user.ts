@@ -32,6 +32,7 @@ export interface IUserSpaceBrief {
   readonly title: string;
   readonly type: SpaceType;
   readonly groupKind?: GroupKind;
+  readonly parentSpaceID?: string;
   readonly roles: string[];
   readonly userContactID: string;
 }

@@ -20,6 +20,7 @@ import {
   NavController,
 } from '@ionic/angular';
 import {
+  AUTH_LOGIN_PATH,
   ISneatAuthState,
   ISneatUserState,
   SneatAuthStateService,
@@ -49,6 +50,7 @@ import { AUTH_UI_LABELS } from '../../i18n/auth-ui-labels';
 })
 export class AuthMenuItemComponent implements OnDestroy {
   protected readonly L = inject(AUTH_UI_LABELS);
+  protected readonly loginPath = inject(AUTH_LOGIN_PATH);
   private readonly errorLogger = inject<IErrorLogger>(ErrorLogger);
   private readonly navCtrl = inject(NavController);
   private readonly authStateService = inject(SneatAuthStateService);

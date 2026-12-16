@@ -1,4 +1,10 @@
-import { basicAuthRoutes, authRoutes } from '../sneat-auth-routing.module';
+import {
+  basicAuthRoutes,
+  authRoutes,
+  createLoginRedirectRoute,
+  emailLinkAuthRoute,
+  loginAuthRoute,
+} from '../sneat-auth-routing.module';
 import {
   isAuthEntryReturnPath,
   provideAuthUiConfig,
@@ -83,5 +89,27 @@ describe('auth-ui-config', () => {
     );
     expect(authRoutes.some((r) => r.path === 'login')).toBe(true);
     expect(authRoutes.some((r) => r.path === 'sso/setup')).toBe(true);
+    expect(loginAuthRoute.path).toBe('login');
+    expect(emailLinkAuthRoute.path).toBe('sign-in-from-email-link');
+    const redirectRoute = createLoginRedirectRoute('/login', '/app/login');
+    expect(redirectRoute.path).toBe('login');
+    expect(redirectRoute.canActivate?.length).toBe(1);
+  });
+
+  it('rejects a custom configured loginPath as a post-auth return target', () => {
+    expect(isAuthEntryReturnPath('/custom/sign-in', '/custom/sign-in')).toBe(
+      true,
+    );
+    expect(
+      sanitizePostAuthTarget('/custom/sign-in?switch=1', '/custom/sign-in'),
+    ).toBeUndefined();
+    expect(
+      resolvePostAuthTarget({
+        explicitReturnTo: '/custom/sign-in',
+        loginPath: '/custom/sign-in',
+        config: { postAuthFallback: () => '/app' },
+        defaultFallback: () => '/',
+      }),
+    ).toBe('/app');
   });
 });
