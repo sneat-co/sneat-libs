@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Implemented
 ---
 
@@ -105,3 +105,6 @@ Phase 2 — apply the same `contract`/`shared`/`internal` split to the remaining
 - Is cross-extension traffic mostly a hub (everything ↔ contactus) or a denser web? A hub is much simpler to model with a few tokens.
 - Does `contactus` move to its own dedicated repo (like assetus) or stay in `sneat-libs`? Doesn't change the pattern, but changes whether `*-contract`/`*-impl` become published packages vs in-repo libs.
 - For *genuinely cross-cutting* primitives (not an extension's own capability — e.g. a base space-item context type, or the optional bus), do they live in a small new shared lib or in an existing low-level one (e.g. `space-models`)?
+
+---
+*This document follows the https://specscore.org/idea-specification*

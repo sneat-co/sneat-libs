@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Deprecated
 ---
 
 # Feature: Per-extension contract repo (`ext-<name>`) convention
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/extension-contract-repo?op=request-change) |
 **Status:** Deprecated
 **Source Ideas:** per-extension-contract-repo
 
@@ -148,4 +148,4 @@ Then it depends on the published `ext-<name>` artifacts (npm + Go module) at a p
 - Backend module path is specified as `github.com/sneat-co/ext-<name>/backend` (mirroring the main repo's `<name>/backend`); a repo-root module remains a possible simplification if a contract repo never grows a second backend package. (Deferred.)
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

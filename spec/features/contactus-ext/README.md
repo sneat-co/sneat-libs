@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 
 # Feature: contactus reference extraction into `ext-contactus`
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/contactus-ext?op=request-change) |
 **Status:** Approved
 **Source Ideas:** per-extension-contract-repo
 
@@ -134,4 +134,4 @@ Then `ext-contactus` is tagged/published first, then consumers are repointed+rep
 - Which additional contributor interfaces beyond `ContactusSpaceContributor` pass the ownership test (`ContactusCountryUpdater`, linkage `DboFactory`) — to be classified during backend extraction, per the convention's `ownership-test`.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
