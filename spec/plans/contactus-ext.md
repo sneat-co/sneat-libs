@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Executing
 ---
 # Plan: Contactus Ext
@@ -114,4 +114,4 @@ Repoint the leaf Go modules (`debtus/backend`, `logistus/backend`, `sneat-bots`,
 - The earlier "single coordinated bump for the four backend siblings" decision (2026-06-21) is **superseded** by the publish-first ordered chain (Tasks 5→6→7→8); the "siblings" were found to be packages inside `sneat-core-modules`, not separate modules.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

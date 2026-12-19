@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Specified
 ---
 
@@ -70,3 +70,6 @@ contactus as the reference, explicitly iterative ('right direction', not one-sho
 - Naming: is `<name>-ext` the right repo suffix, or `<name>-contract`? `-ext` reads as "the extension's public face"; `-contract` is more literal but collides with the frontend lib's `-contract` suffix.
 - Does `contactusmodels` relocate as-is (package name and import path change only) or get reorganized while it moves? Prefer as-is to keep the move history-preserving and low-risk.
 - When the genuinely-bilateral residue (`ContactusAccess`) is eventually cleaned up, does that become its own follow-up Feature, or is it permanently consumer-owned by design? (Deferred; does not block the convention.)
+
+---
+*This document follows the https://specscore.org/idea-specification*

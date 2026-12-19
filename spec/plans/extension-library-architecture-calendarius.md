@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 # Plan: Extension Library Architecture Calendarius
@@ -105,4 +105,4 @@ Confirm the old `ext-calendarius-core`/`-main`/`-shared` libs and their `project
 - Are there cross-extension calendarius services beyond `ScheduleNavService` (e.g. consumed by a future app wiring)? Confirm during the contract cutover; add tokens as needed.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

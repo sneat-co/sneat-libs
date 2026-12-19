@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
 # Feature: Extension contracts monorepo
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-libs/spec/features/ext-contracts-monorepo?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 
@@ -122,4 +122,4 @@ Go `backend/` contract halves follow option (b) per the Decisions section: each 
 - **EventHappening port (calendarius, Phase 4 step 2)** — founder decision: `ext-calendarius`'s abandoned 0.24.1 lineage contains ~340–400 lines of shipped, tested contract work absent from the consumed 0.27.0 line (`EventHappeningDto` hierarchy/recurrence contract + happening pricing/planned-slot validation), whose Go backend half is ALREADY LIVE in `calendarius/backend` (facade4calendarius event_happening_*). Port it forward into the consolidated contract (coordinator recommendation — abandoning orphans live server capability with no client contract expressing it), or explicitly abandon the planned-event feature scope.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
