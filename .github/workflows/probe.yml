@@ -1,0 +1,17 @@
+name: Temporary release preflight probe
+on: { push: { branches: [claude/tmp-release-preflight-probe] } }
+jobs:
+  allowed:
+    permissions: { contents: read, pull-requests: write }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: tools/release-pr.sh preflight
+  refused:
+    permissions: { contents: read, pull-requests: read }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: tools/release-pr.sh preflight 2>&1 | tee out; test "${PIPESTATUS[0]}" = 1
