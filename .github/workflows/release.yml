@@ -87,7 +87,11 @@ jobs:
           # not include pull requests, so the repository token owns that part.
           # That needs "Allow GitHub Actions to create and approve pull
           # requests" enabled at enterprise, organisation AND repository level
-          # (Settings > Actions > General). The preflight above checks it.
+          # (Settings > Actions > General). If any one is off,
+          # `gh pr create` fails with "GitHub Actions is not permitted to create
+          # or approve pull requests". The preflight above proves the token's
+          # permission but may not see this setting, so tools/release-pr.sh
+          # prints how to finish the same release.
           GH_TOKEN: ${{ secrets.SNEAT_CI_READWRITE_TOKEN }}
           REPOSITORY_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.candidate.outputs.version }}

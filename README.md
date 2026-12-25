@@ -220,16 +220,12 @@ recognises it with `tools/verify-release-candidate.mjs --committed --version`.
    checks, the workflow explicitly re-runs CI against that branch
    (`gh workflow run ci.yml --ref <branch>`).
 
-   > **Known gap (as of 2026-09):** the PR-creation step currently fails with
-   > *"GitHub Actions is not permitted to create or approve pull requests
-   > (createPullRequest)"*. The release branch `release/sneat-libs-<version>-<run_id>`
-   > **is** still pushed even when this happens, so open the PR by hand:
-   > ```bash
-   > gh pr create -B main -H release/sneat-libs-<version>-<run_id> -t "chore(release): prepare <version>"
-   > ```
-   > This will start working automatically once the repository (or organisation)
-   > setting **"Allow GitHub Actions to create and approve pull requests"** is
-   > enabled.
+   Before it generates anything, the workflow checks that its token has permission
+   to write pull requests (`tools/release-pr.sh preflight`). It may not notice that
+   the setting **"Allow GitHub Actions to create and approve pull requests"** is off
+   at enterprise, organisation or repository level. In that case the branch is
+   pushed, opening the pull request fails, and the run prints the commands that
+   finish the same release. Do not start another one.
 
 **Step 2 — merging that PR does the rest, automatically**
 
