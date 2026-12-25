@@ -36,7 +36,7 @@ jobs:
             exit 0
           fi
           pnpm nx release plan:check --base=HEAD^1 --head=HEAD
-      - run: node --test tools/verify-release-candidate.test.mjs
+      - run: node --test tools/verify-release-candidate.test.mjs tools/release-pr.test.mjs
       - run: pnpm nx run-many -t build,test,lint --all
       - run: pnpm run verify:bootstrap-boundaries
       - run: pnpm run verify:capacitor-peers
