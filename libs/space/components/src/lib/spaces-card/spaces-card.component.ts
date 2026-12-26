@@ -14,6 +14,8 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
+  IonAccordion,
+  IonAccordionGroup,
   IonButton,
   IonButtons,
   IonCard,
@@ -34,6 +36,7 @@ import {
   IAnalyticsService,
   IIdAndBrief,
   isGroupKind,
+  isSpaceArchived,
   SpaceType,
 } from '@sneat/core';
 import { IUserSpaceBrief } from '@sneat/auth-models';
@@ -199,6 +202,29 @@ function samePendingSpaceRequest(
   );
 }
 
+/**
+ * Adapts a user's space to the shape SpacesListComponent renders, so the card
+ * reuses that component (icon + title decode + navigation) instead of
+ * duplicating the row markup.
+ */
+function toSpaceContext({
+  id,
+  brief,
+}: IIdAndBrief<IUserSpaceBrief>): ISpaceContext {
+  return {
+    id,
+    type: brief.type,
+    brief: {
+      title: brief.title,
+      type: brief.type,
+      groupKind: brief.groupKind,
+      ...(brief.parentSpaceID ? { parentSpaceID: brief.parentSpaceID } : {}),
+      ...(brief.status ? { status: brief.status } : {}),
+      roles: brief.roles,
+    },
+  };
+}
+
 type PendingClaim =
   { readonly claimed: PendingSpaceCreation } | { readonly busy: true };
 
@@ -326,6 +352,8 @@ function isKnownCreateRejection(error: unknown): boolean {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     FormsModule,
+    IonAccordion,
+    IonAccordionGroup,
     IonInput,
     IonCard,
     IonItem,
@@ -399,8 +427,9 @@ export class SpacesCardComponent implements OnInit {
   private loginNavigationStarted = false;
   private submittedHere = false;
 
+  // The user's spaces this card is about, archived ones included.
   // undefined => user record not loaded yet (render the loading row).
-  protected readonly spaces = computed<
+  private readonly allSpaces = computed<
     IIdAndBrief<IUserSpaceBrief>[] | undefined
   >(() => {
     const record = this.userState()?.record;
@@ -423,21 +452,21 @@ export class SpacesCardComponent implements OnInit {
       .sort((a, b) => (a.brief.title > b.brief.title ? 1 : -1));
   });
 
-  // Adapts the user's spaces to the shape SpacesListComponent renders, so the
-  // card reuses that component (icon + title decode + navigation) instead of
-  // duplicating the row markup.
+  // An archived space counts as gone for everything but the "Archived" row:
+  // with no other space the add form opens, its name can be used again, and it
+  // does not settle a pending creation request of the same name.
+  protected readonly spaces = computed(() =>
+    this.allSpaces()?.filter(({ brief }) => !isSpaceArchived(brief)),
+  );
+
   protected readonly spaceContexts = computed<ISpaceContext[] | undefined>(() =>
-    this.spaces()?.map(({ id, brief }) => ({
-      id,
-      type: brief.type,
-      brief: {
-        title: brief.title,
-        type: brief.type,
-        groupKind: brief.groupKind,
-        ...(brief.parentSpaceID ? { parentSpaceID: brief.parentSpaceID } : {}),
-        roles: brief.roles,
-      },
-    })),
+    this.spaces()?.map(toSpaceContext),
+  );
+
+  protected readonly archivedSpaceContexts = computed<ISpaceContext[]>(() =>
+    (this.allSpaces() ?? [])
+      .filter(({ brief }) => isSpaceArchived(brief))
+      .map(toSpaceContext),
   );
 
   protected get currentUserID(): string {

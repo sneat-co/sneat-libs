@@ -139,6 +139,8 @@ export class SpaceService {
             response.space.dbo?.title ??
             responseContext.brief?.title ??
             request.title;
+          const status =
+            response.space.dbo?.status ?? responseContext.brief?.status;
           const groupKind =
             type === 'group'
               ? (response.space.dbo?.groupKind ??
@@ -153,6 +155,7 @@ export class SpaceService {
                 ...(responseContext.brief?.parentSpaceID
                   ? { parentSpaceID: responseContext.brief.parentSpaceID }
                   : {}),
+                ...(status ? { status } : {}),
                 ...(responseContext.brief?.roles
                   ? { roles: responseContext.brief.roles }
                   : {}),
@@ -225,6 +228,19 @@ export class SpaceService {
 
   public leaveSpace(request: ILeaveSpaceRequest): Observable<void> {
     return this.sneatApiService.post('space/leave_space', request);
+  }
+
+  /**
+   * Closes a Space without deleting anything; its members can still open it.
+   * For owners and admins. A personal Space can not be archived.
+   */
+  public archiveSpace(spaceID: string): Observable<void> {
+    return this.sneatApiService.post('spaces/archive_space', { spaceID });
+  }
+
+  /** Makes an archived Space active again. For owners and admins. */
+  public restoreSpace(spaceID: string): Observable<void> {
+    return this.sneatApiService.post('spaces/restore_space', { spaceID });
   }
 
   public updateRelated(request: IUpdateRelatedRequest): Observable<void> {

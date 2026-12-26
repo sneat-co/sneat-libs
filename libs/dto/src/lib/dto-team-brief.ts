@@ -1,10 +1,12 @@
-import { GroupKind, SpaceType } from '@sneat/core';
+import { GroupKind, SpaceStatus, SpaceType } from '@sneat/core';
 
 export interface ISpaceBrief {
   readonly title: string;
   readonly type: SpaceType;
   readonly groupKind?: GroupKind;
   readonly parentSpaceID?: string;
+  /** Missing means active; check it with `isSpaceArchived()`. */
+  readonly status?: SpaceStatus;
   readonly roles?: string[];
 }
 
@@ -17,7 +19,8 @@ export const equalSpaceBriefs = (
     v1?.parentSpaceID === v2?.parentSpaceID &&
     v1?.title === v2?.title &&
     v1?.type === v2?.type &&
-    v1?.groupKind === v2?.groupKind
+    v1?.groupKind === v2?.groupKind &&
+    (v1?.status ?? 'active') === (v2?.status ?? 'active')
   );
 };
 

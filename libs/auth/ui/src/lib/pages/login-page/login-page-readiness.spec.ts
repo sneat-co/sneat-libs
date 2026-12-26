@@ -12,8 +12,11 @@ import {
 import {
   AnalyticsService,
   APP_INFO,
+  clearCurrentSpace,
   ErrorLogger,
+  readCurrentSpace,
   SNEAT_FIREBASE_AUTH,
+  writeCurrentSpace,
 } from '@sneat/core';
 import { RANDOM_ID_OPTIONS } from '@sneat/random';
 import { BehaviorSubject, NEVER, of } from 'rxjs';
@@ -110,6 +113,7 @@ describe('LoginPageComponent persisted record readiness', () => {
   function signedInState(
     userRecordStatus: ISneatUserState['userRecordStatus'],
     uid = 'buyer',
+    spaces?: Record<string, unknown>,
   ): void {
     const user = { uid, isAnonymous: false } as ISneatAuthState['user'];
     authState.next({
@@ -123,7 +127,7 @@ describe('LoginPageComponent persisted record readiness', () => {
     userState.next({
       status: 'authenticated',
       user: user as ISneatUserState['user'],
-      record: { title: 'Buyer' },
+      record: { title: 'Buyer', spaces } as ISneatUserState['record'],
       userRecordStatus,
     });
     fixture.detectChanges();
@@ -609,6 +613,40 @@ describe('LoginPageComponent persisted record readiness', () => {
     expect(navigateRoot).not.toHaveBeenCalled();
     expect(fixture.nativeElement.textContent).toContain('Use another account');
     expect(fixture.nativeElement.textContent).not.toContain('Continue to Sneat');
+  });
+
+  describe('default destination', () => {
+    beforeEach(() => writeCurrentSpace({ id: 'club1', type: 'club' }));
+    afterEach(() => clearCurrentSpace());
+
+    it('returns to the remembered space', () => {
+      create();
+      signedInState('ready', 'buyer', {
+        club1: { type: 'club', title: 'Club' },
+        fam: { type: 'family', title: 'Family' },
+      });
+      expect(navigateRoot).toHaveBeenCalledExactlyOnceWith('/space/club/club1');
+      expect(readCurrentSpace()?.id).toBe('club1');
+    });
+
+    it('forgets the remembered space when it is archived', () => {
+      create();
+      signedInState('ready', 'buyer', {
+        club1: { type: 'club', title: 'Club', status: 'archived' },
+        fam: { type: 'family', title: 'Family', status: 'active' },
+      });
+      expect(navigateRoot).toHaveBeenCalledExactlyOnceWith('/space/family/fam');
+      expect(readCurrentSpace()).toBeUndefined();
+    });
+
+    it('does not open an archived family space', () => {
+      clearCurrentSpace();
+      create();
+      signedInState('ready', 'buyer', {
+        fam: { type: 'family', title: 'Family', status: 'archived' },
+      });
+      expect(navigateRoot).toHaveBeenCalledExactlyOnceWith('/');
+    });
   });
 
   it('recovers cleanly when navigateRoot returns false or rejects', async () => {

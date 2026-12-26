@@ -16,7 +16,7 @@ import {
 } from '@ionic/angular';
 import { ISneatUserState, SneatUserService } from '@sneat/auth-core';
 import { UserRequiredFieldsService } from '@sneat/auth-ui';
-import { SpaceType } from '@sneat/core';
+import { isSpaceArchived, SpaceType } from '@sneat/core';
 import {
   ISpaceContext,
   spaceContextFromBrief,
@@ -129,9 +129,9 @@ export class SpacesMenuComponent extends SneatBaseComponent {
 
     this.$userSpaces.set(
       user?.record?.spaces
-        ? zipMapBriefsWithIDs(user?.record?.spaces).map((t) =>
-            spaceContextFromBrief(t.id, t.brief),
-          )
+        ? zipMapBriefsWithIDs(user?.record?.spaces)
+            .filter((t) => !isSpaceArchived(t.brief))
+            .map((t) => spaceContextFromBrief(t.id, t.brief))
         : [],
     );
   };

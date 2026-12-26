@@ -3,7 +3,12 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { NavController } from '@ionic/angular';
 import { SneatUserService } from '@sneat/auth-core';
-import { ErrorLogger, ISpaceRef } from '@sneat/core';
+import {
+  ErrorLogger,
+  ISpaceRef,
+  readCurrentSpace,
+  writeCurrentSpace,
+} from '@sneat/core';
 import { ISpaceContext } from '@sneat/space-models';
 import { SpaceService } from '@sneat/space-services';
 import { ClassName } from '@sneat/ui';
@@ -211,5 +216,44 @@ describe('SpaceBaseComponent per-space watches (sneat-libs#226)', () => {
     c.moduleService.records['s1'].next({ dbo: { title: 'stale' } });
     c.moduleService.records['s2'].next({ dbo: { title: 'm2' } });
     expect(c.dbos).toEqual(['m1', 'm2']);
+  });
+
+  describe('current space', () => {
+    const open = () => {
+      const f = TestBed.createComponent(TestSpaceComponent);
+      f.detectChanges();
+      f.componentInstance.setSpace({ id: 's1', type: 'club' });
+      writeCurrentSpace({ id: 's1', type: 'club' });
+      f.detectChanges();
+      vi.advanceTimersByTime(5);
+      return f.componentInstance;
+    };
+    const load = (id: string, status?: string) =>
+      spaceWatch(id).next({
+        id,
+        type: 'club',
+        dbo: { title: 'Club', type: 'club', status } as never,
+      });
+
+    it('keeps remembering an active space', () => {
+      open();
+      load('s1');
+      load('s1', 'active');
+      expect(readCurrentSpace()?.id).toBe('s1');
+    });
+
+    it('forgets the space once it is archived, and still shows it', () => {
+      const c = open();
+      load('s1', 'archived');
+      expect(readCurrentSpace()).toBeUndefined();
+      expect(c.spaceDbo?.status).toBe('archived');
+    });
+
+    it('does not forget another space', () => {
+      open();
+      writeCurrentSpace({ id: 's2', type: 'club' });
+      load('s1', 'archived');
+      expect(readCurrentSpace()?.id).toBe('s2');
+    });
   });
 });

@@ -11,7 +11,7 @@ import {
 import { IonSelect, IonSelectOption, MenuController } from '@ionic/angular';
 import { ISneatUserState } from '@sneat/auth-core';
 import { IUserSpaceBrief } from '@sneat/auth-models';
-import { IIdAndBrief } from '@sneat/core';
+import { IIdAndBrief, isSpaceArchived } from '@sneat/core';
 import { zipMapBriefsWithIDs } from '@sneat/space-models';
 import { SpaceServiceModule } from '@sneat/space-services';
 import { ClassName } from '@sneat/ui';
@@ -35,9 +35,16 @@ import { SpaceComponentBaseParams } from '../space-component-base-params.service
     }
   `,
   template: `
+    @let archivedSpace = $archivedSpace();
     <ion-select
       label="Space"
       [value]="$space().id"
+      [placeholder]="
+        archivedSpace
+          ? (archivedSpace.title || (archivedSpace.type | titlecase)) +
+            ' (archived)'
+          : undefined
+      "
       [justify]="justify()"
       interface="popover"
       (ionChange)="onSpaceSelected($event)"
@@ -81,8 +88,19 @@ export class SpaceSelectorComponent extends SpaceBaseComponent {
   protected readonly $selectableSpaces = computed(() => {
     const allowed = this.allowedSpaceIDs();
     return this.$spaces()?.filter(
-      (space) => allowed === undefined || allowed.includes(space.id),
+      (space) =>
+        !isSpaceArchived(space.brief) &&
+        (allowed === undefined || allowed.includes(space.id)),
     );
+  });
+  /**
+   * The current space if it is archived. It is not among the options, so the
+   * placeholder names it instead of the select staying blank.
+   */
+  protected readonly $archivedSpace = computed(() => {
+    const id = this.$space().id;
+    const brief = this.$spaces()?.find((space) => space.id === id)?.brief;
+    return isSpaceArchived(brief) ? brief : undefined;
   });
   readonly closeMenuOnSelection = input(false);
   /** Align the label and selected space within the enclosing item. */

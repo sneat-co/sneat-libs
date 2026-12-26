@@ -3,7 +3,7 @@ import { Firestore } from 'firebase/firestore';
 import { SneatApiService } from '@sneat/api';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
-import { firstValueFrom, of } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, of } from 'rxjs';
 import { SpaceService } from './space.service';
 
 describe('SpaceService', () => {
@@ -102,5 +102,39 @@ describe('SpaceService', () => {
       type: 'family',
     });
     expect(result.dbo?.title).toBe('Server title');
+  });
+
+  it('carries the status of the created space into its brief', async () => {
+    post.mockReturnValue(
+      of({ space: { id: 's1', dbo: { title: 'Home', status: 'active' } } }),
+    );
+    const result = await firstValueFrom(
+      TestBed.inject(SpaceService).createSpace({ type: 'group' }),
+    );
+    expect(result.brief?.status).toBe('active');
+  });
+
+  it.each([
+    ['archiveSpace', 'spaces/archive_space'],
+    ['restoreSpace', 'spaces/restore_space'],
+  ] as const)('%s posts the space ID', async (method, endpoint) => {
+    post.mockReturnValue(of(undefined));
+    await firstValueFrom(TestBed.inject(SpaceService)[method]('s1'));
+    expect(post).toHaveBeenCalledExactlyOnceWith(endpoint, { spaceID: 's1' });
+  });
+
+  it('carries the status of a user space into the watched context', async () => {
+    TestBed.overrideProvider(SneatUserService, {
+      useValue: { userState: new BehaviorSubject({ record: undefined }) },
+    });
+    const service = TestBed.inject(SpaceService);
+    // The user record's briefs are what watchSpace() starts from.
+    (
+      service as unknown as { currentUserSpaces: Record<string, unknown> }
+    ).currentUserSpaces = {
+      s1: { title: 'Old', type: 'group', roles: ['owner'], status: 'archived' },
+    };
+    const space = await firstValueFrom(service.watchSpace('s1'));
+    expect(space.brief?.status).toBe('archived');
   });
 });
