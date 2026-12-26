@@ -67,7 +67,7 @@ describe('SpaceSelectorComponent', () => {
 
   const options = (select: HTMLElement) =>
     Array.from(select.querySelectorAll('ion-select-option')).map((option) =>
-      option.innerHTML.replace(/<!--.*?-->/g, '').trim(),
+      option.textContent?.trim(),
     );
 
   it('offers only spaces that are not archived', () => {
