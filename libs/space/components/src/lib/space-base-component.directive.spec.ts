@@ -249,6 +249,28 @@ describe('SpaceBaseComponent per-space watches (sneat-libs#226)', () => {
       expect(c.spaceDbo?.status).toBe('archived');
     });
 
+    it('remembers the space again once it is restored', () => {
+      open();
+      load('s1', 'archived');
+      load('s1', 'active');
+      expect(readCurrentSpace()).toEqual({ id: 's1', type: 'club' });
+    });
+
+    it('does not replace a space opened since then with the restored one', () => {
+      open();
+      load('s1', 'archived');
+      writeCurrentSpace({ id: 's2', type: 'club' });
+      load('s1', 'active');
+      expect(readCurrentSpace()?.id).toBe('s2');
+    });
+
+    it('does not remember an archived space that is gone', () => {
+      open();
+      load('s1', 'archived');
+      spaceWatch('s1').next({ id: 's1', type: 'club', dbo: null });
+      expect(readCurrentSpace()).toBeUndefined();
+    });
+
     it('does not forget another space', () => {
       open();
       writeCurrentSpace({ id: 's2', type: 'club' });

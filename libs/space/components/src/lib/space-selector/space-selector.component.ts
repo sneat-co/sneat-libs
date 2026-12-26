@@ -36,15 +36,15 @@ import { SpaceComponentBaseParams } from '../space-component-base-params.service
   `,
   template: `
     @let archivedSpace = $archivedSpace();
+    @let archivedTitle =
+      archivedSpace
+        ? (archivedSpace.title || (archivedSpace.type | titlecase)) +
+          ' (archived)'
+        : undefined;
     <ion-select
       label="Space"
       [value]="$space().id"
-      [placeholder]="
-        archivedSpace
-          ? (archivedSpace.title || (archivedSpace.type | titlecase)) +
-            ' (archived)'
-          : undefined
-      "
+      [placeholder]="archivedTitle"
       [justify]="justify()"
       interface="popover"
       (ionChange)="onSpaceSelected($event)"
@@ -67,7 +67,12 @@ import { SpaceComponentBaseParams } from '../space-component-base-params.service
             @if (!space || (!space?.id && !space?.type)) {
               Loading...
             } @else {
-              {{ space.brief?.title || (space.type | titlecase) || space.id }}
+              {{
+                archivedTitle ||
+                  space.brief?.title ||
+                  (space.type | titlecase) ||
+                  space.id
+              }}
             }
           </ion-select-option>
         }
@@ -94,8 +99,8 @@ export class SpaceSelectorComponent extends SpaceBaseComponent {
     );
   });
   /**
-   * The current space if it is archived. It is not among the options, so the
-   * placeholder names it instead of the select staying blank.
+   * The current space if it is archived. The placeholder names it, as it is not
+   * among the options (except as the only one, when there is nothing to offer).
    */
   protected readonly $archivedSpace = computed(() => {
     const id = this.$space().id;

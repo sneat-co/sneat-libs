@@ -607,10 +607,17 @@ export class SpacesCardComponent implements OnInit {
       return;
     }
     // A retry of the same title keeps its request ID (also after "Start
-    // over"), so the server can recognise a repeat of the same submission.
+    // over"), so the server can recognise a repeat of the same submission. Not
+    // when an archived space has that name: the earlier request may have created
+    // it, and the server would answer with it instead of a new space.
+    const nameIsArchived = this.archivedSpaceContexts().some(
+      (s) => s.brief?.title === title,
+    );
     const previous = restored ?? this.lastUncertainRequest;
     const requestID =
-      previous?.request.title === title && previous.request.requestID
+      !nameIsArchived &&
+      previous?.request.title === title &&
+      previous.request.requestID
         ? previous.request.requestID
         : newRequestID();
     const request: ICreateSpaceRequest = {
@@ -758,6 +765,7 @@ export class SpacesCardComponent implements OnInit {
         releasePendingSpaceCreationClaim(pending, this.creationClaimOwner);
         this.creationStarted = false;
         this.submittedHere = false;
+        this.lastUncertainRequest = undefined;
         this.analyticsService.logEvent('spaceCreated', { space: space.id });
         removePendingSpaceCreation(pending, 'submitting');
         this.adding.set(false);

@@ -952,6 +952,47 @@ describe('SpacesCardComponent', () => {
     );
   });
 
+  // Creates "Home" with a lost response and presses "Start over".
+  function startOverAfterLostResponse() {
+    fixture.componentRef.destroy();
+    signInWith({});
+    createSpace.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 0 })),
+    );
+    const card = createCard('housemates') as unknown as ArchiveCard & {
+      discardPendingCreation(): void;
+    };
+    const create = () => {
+      card.spaceName.set('Home');
+      card.addSpace();
+      TestBed.tick();
+      return createSpace.mock.lastCall?.[0].requestID as string;
+    };
+    const firstID = create();
+    card.discardPendingCreation();
+    return { create, firstID };
+  }
+
+  it.each(['Home', 'Renamed home'])(
+    'sends a new request ID after a successful retry, with that space archived as "%s"',
+    (archivedTitle) => {
+      const { create, firstID } = startOverAfterLostResponse();
+      expect(create()).toBe(firstID); // the retry, which succeeds
+      signInWith({ s1: home(archivedTitle, 'archived') });
+      TestBed.tick();
+      expect(create()).not.toBe(firstID);
+      expect(createSpace).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('sends a new request ID when the uncertain request created a since archived space', () => {
+    const { create, firstID } = startOverAfterLostResponse();
+    signInWith({ s1: home('Home', 'archived') });
+    TestBed.tick();
+    expect(create()).not.toBe(firstID);
+    expect(createSpace).toHaveBeenCalledTimes(2);
+  });
+
   it('does not take an archived space for the result of an uncertain request', () => {
     fixture.componentRef.destroy();
     seedDraft({ status: 'submitting' });

@@ -10,20 +10,22 @@ import { SpaceSelectorComponent } from './space-selector.component';
 describe('SpaceSelectorComponent', () => {
   let paramMap: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let fixture: ComponentFixture<SpaceSelectorComponent>;
+  let userState: BehaviorSubject<unknown>;
+  const old = {
+    title: 'Old club',
+    type: 'club',
+    roles: [],
+    status: 'archived',
+  };
 
   beforeEach(async () => {
     paramMap = new BehaviorSubject(convertToParamMap({}));
-    const userState = new BehaviorSubject({
+    userState = new BehaviorSubject({
       record: {
         title: 'User',
         spaces: {
           active: { title: 'Active', type: 'club', roles: [] },
-          old: {
-            title: 'Old club',
-            type: 'club',
-            roles: [],
-            status: 'archived',
-          },
+          old,
         },
       },
     });
@@ -65,7 +67,7 @@ describe('SpaceSelectorComponent', () => {
 
   const options = (select: HTMLElement) =>
     Array.from(select.querySelectorAll('ion-select-option')).map((option) =>
-      option.innerHTML.trim(),
+      option.innerHTML.replace(/<!--.*?-->/g, '').trim(),
     );
 
   it('offers only spaces that are not archived', () => {
@@ -78,5 +80,10 @@ describe('SpaceSelectorComponent', () => {
     const select = open('old');
     expect(options(select)).toEqual(['Active']);
     expect(select.placeholder).toBe('Old club (archived)');
+  });
+
+  it('marks the open space as archived when there is no other to offer', () => {
+    userState.next({ record: { title: 'User', spaces: { old } } });
+    expect(options(open('old'))).toEqual(['Old club (archived)']);
   });
 });

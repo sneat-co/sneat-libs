@@ -509,10 +509,15 @@ export abstract class SpaceBaseComponent
         space = { ...space, type: this.$spaceType() };
       }
     }
+    const prevSpace = this.$space();
+    const wasArchived = isSpaceArchived(prevSpace.dbo || prevSpace.brief);
     this.setSpaceContext(space);
     if (isSpaceArchived(space.dbo || space.brief)) {
       // An archived space can be opened, but is not one to return to.
       this.forgetCurrentSpace(space.id);
+    } else if (wasArchived && space.dbo && !readCurrentSpace()) {
+      // Restored while open. A space opened since then stays the current one.
+      writeCurrentSpace(space);
     }
     if (isDboChanged) {
       this.onSpaceDboChanged();

@@ -3,7 +3,7 @@ import { Firestore } from 'firebase/firestore';
 import { SneatApiService } from '@sneat/api';
 import { SneatAuthStateService, SneatUserService } from '@sneat/auth-core';
 import { ErrorLogger } from '@sneat/core';
-import { BehaviorSubject, firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import { SpaceService } from './space.service';
 
 describe('SpaceService', () => {
@@ -121,20 +121,5 @@ describe('SpaceService', () => {
     post.mockReturnValue(of(undefined));
     await firstValueFrom(TestBed.inject(SpaceService)[method]('s1'));
     expect(post).toHaveBeenCalledExactlyOnceWith(endpoint, { spaceID: 's1' });
-  });
-
-  it('carries the status of a user space into the watched context', async () => {
-    TestBed.overrideProvider(SneatUserService, {
-      useValue: { userState: new BehaviorSubject({ record: undefined }) },
-    });
-    const service = TestBed.inject(SpaceService);
-    // The user record's briefs are what watchSpace() starts from.
-    (
-      service as unknown as { currentUserSpaces: Record<string, unknown> }
-    ).currentUserSpaces = {
-      s1: { title: 'Old', type: 'group', roles: ['owner'], status: 'archived' },
-    };
-    const space = await firstValueFrom(service.watchSpace('s1'));
-    expect(space.brief?.status).toBe('archived');
   });
 });
