@@ -13,6 +13,7 @@ export * from './types';
 export * from './sneat-extensions';
 export * from './form-field';
 export * from './team-type';
+export * from './space-status';
 export * from './location-href';
 export * from './reserved-public-path';
 export * from './interfaces';

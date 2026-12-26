@@ -1,4 +1,9 @@
-import { EnumAsUnionOfKeys, GroupKind, SpaceType } from '@sneat/core';
+import {
+  EnumAsUnionOfKeys,
+  GroupKind,
+  SpaceStatus,
+  SpaceType,
+} from '@sneat/core';
 import { IMediaRef } from '@sneat/extension-media-contract';
 import { IAvatar } from './avatar';
 import { IPersonNames } from './person-names';
@@ -33,6 +38,8 @@ export interface IUserSpaceBrief {
   readonly type: SpaceType;
   readonly groupKind?: GroupKind;
   readonly parentSpaceID?: string;
+  /** Missing means active; check it with `isSpaceArchived()`. */
+  readonly status?: SpaceStatus;
   readonly roles: string[];
   readonly userContactID: string;
 }

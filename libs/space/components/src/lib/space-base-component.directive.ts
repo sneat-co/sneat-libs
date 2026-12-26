@@ -14,6 +14,7 @@ import {
   clearCurrentSpace,
   equalSpaceRefs,
   ILogger,
+  isSpaceArchived,
   ISpaceRef,
   readCurrentSpace,
   SpaceType,
@@ -358,10 +359,7 @@ export abstract class SpaceBaseComponent
             // document exists. For navigation purposes this is a terminal
             // unavailable-space state, just like a missing snapshot.
             this.$spaceAccessDenied.set(true);
-            const current = readCurrentSpace();
-            if (current?.id === spaceID) {
-              clearCurrentSpace();
-            }
+            this.forgetCurrentSpace(spaceID);
             return;
           }
           this.errorLogger.logError('failed to get team record');
@@ -447,6 +445,12 @@ export abstract class SpaceBaseComponent
     }
   }
 
+  private forgetCurrentSpace(spaceID: string): void {
+    if (readCurrentSpace()?.id === spaceID) {
+      clearCurrentSpace();
+    }
+  }
+
   private setSpaceContext(spaceContext?: ISpaceContext): void {
     const prevSpace = this.$space();
     this.log(
@@ -505,7 +509,16 @@ export abstract class SpaceBaseComponent
         space = { ...space, type: this.$spaceType() };
       }
     }
+    const prevSpace = this.$space();
+    const wasArchived = isSpaceArchived(prevSpace.dbo || prevSpace.brief);
     this.setSpaceContext(space);
+    if (isSpaceArchived(space.dbo || space.brief)) {
+      // An archived space can be opened, but is not one to return to.
+      this.forgetCurrentSpace(space.id);
+    } else if (wasArchived && space.dbo && !readCurrentSpace()) {
+      // Restored while open. A space opened since then stays the current one.
+      writeCurrentSpace(space);
+    }
     if (isDboChanged) {
       this.onSpaceDboChanged();
     }

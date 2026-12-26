@@ -41,6 +41,7 @@ import {
   currentSpacePath,
   IAnalyticsService,
   IAppInfo,
+  isSpaceArchived,
   readCurrentSpace,
   SpaceTypeFamily,
 } from '@sneat/core';
@@ -476,19 +477,21 @@ export class LoginPageComponent extends SneatBaseComponent implements OnInit {
 
   private defaultSneatDestination(userRecord?: IUserRecord): string {
     // Fall back to the persisted current space so it is restored after login,
-    // but only if the user actually has access to it.
+    // but only if the user actually has access to it and it is not archived.
     const space = readCurrentSpace();
     const hasAccess =
       !!space &&
       !!userRecord &&
       (userRecord.spaceIDs?.includes(space.id) ||
         (!!userRecord.spaces && space.id in userRecord.spaces));
-    if (space && !hasAccess) {
+    const canRestore =
+      hasAccess && !isSpaceArchived(userRecord.spaces?.[space.id]);
+    if (space && !canRestore) {
       clearCurrentSpace();
     }
-    const activePath = hasAccess ? currentSpacePath() : undefined;
+    const activePath = canRestore ? currentSpacePath() : undefined;
     const family = Object.entries(userRecord?.spaces || {}).find(
-      ([, brief]) => brief.type === SpaceTypeFamily,
+      ([, brief]) => brief.type === SpaceTypeFamily && !isSpaceArchived(brief),
     );
     const familyPath = family
       ? `/space/${SpaceTypeFamily}/${family[0]}`

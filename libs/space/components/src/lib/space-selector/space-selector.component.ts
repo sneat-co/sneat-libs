@@ -11,7 +11,7 @@ import {
 import { IonSelect, IonSelectOption, MenuController } from '@ionic/angular';
 import { ISneatUserState } from '@sneat/auth-core';
 import { IUserSpaceBrief } from '@sneat/auth-models';
-import { IIdAndBrief } from '@sneat/core';
+import { IIdAndBrief, isSpaceArchived } from '@sneat/core';
 import { zipMapBriefsWithIDs } from '@sneat/space-models';
 import { SpaceServiceModule } from '@sneat/space-services';
 import { ClassName } from '@sneat/ui';
@@ -35,9 +35,16 @@ import { SpaceComponentBaseParams } from '../space-component-base-params.service
     }
   `,
   template: `
+    @let archivedSpace = $archivedSpace();
+    @let archivedTitle =
+      archivedSpace
+        ? (archivedSpace.title || (archivedSpace.type | titlecase)) +
+          ' (archived)'
+        : undefined;
     <ion-select
       label="Space"
       [value]="$space().id"
+      [placeholder]="archivedTitle"
       [justify]="justify()"
       interface="popover"
       (ionChange)="onSpaceSelected($event)"
@@ -60,7 +67,12 @@ import { SpaceComponentBaseParams } from '../space-component-base-params.service
             @if (!space || (!space?.id && !space?.type)) {
               Loading...
             } @else {
-              {{ space.brief?.title || (space.type | titlecase) || space.id }}
+              {{
+                archivedTitle ||
+                  space.brief?.title ||
+                  (space.type | titlecase) ||
+                  space.id
+              }}
             }
           </ion-select-option>
         }
@@ -81,8 +93,19 @@ export class SpaceSelectorComponent extends SpaceBaseComponent {
   protected readonly $selectableSpaces = computed(() => {
     const allowed = this.allowedSpaceIDs();
     return this.$spaces()?.filter(
-      (space) => allowed === undefined || allowed.includes(space.id),
+      (space) =>
+        !isSpaceArchived(space.brief) &&
+        (allowed === undefined || allowed.includes(space.id)),
     );
+  });
+  /**
+   * The current space if it is archived. The placeholder names it, as it is not
+   * among the options (except as the only one, when there is nothing to offer).
+   */
+  protected readonly $archivedSpace = computed(() => {
+    const id = this.$space().id;
+    const brief = this.$spaces()?.find((space) => space.id === id)?.brief;
+    return isSpaceArchived(brief) ? brief : undefined;
   });
   readonly closeMenuOnSelection = input(false);
   /** Align the label and selected space within the enclosing item. */

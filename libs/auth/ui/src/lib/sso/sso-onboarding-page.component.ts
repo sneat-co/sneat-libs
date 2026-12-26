@@ -27,6 +27,7 @@ import {
 } from '@ionic/angular';
 import { SneatUserService } from '@sneat/auth-core';
 import { IUserSpaceBrief } from '@sneat/auth-models';
+import { isSpaceArchived } from '@sneat/core';
 import { SpaceService } from '@sneat/space-services';
 import { firstValueFrom } from 'rxjs';
 import { ssoErrorMessage } from './sso-errors';
@@ -68,8 +69,10 @@ export class SsoOnboardingPageComponent {
   protected readonly error = signal<string | undefined>(undefined);
   protected readonly manageableSpaces = computed(() => {
     const spaces = this.userState()?.record?.spaces ?? {};
-    return Object.entries(spaces).filter(([, space]) =>
-      space.roles.some((role) => role === 'owner' || role === 'admin'),
+    return Object.entries(spaces).filter(
+      ([, space]) =>
+        !isSpaceArchived(space) &&
+        space.roles.some((role) => role === 'owner' || role === 'admin'),
     );
   });
 

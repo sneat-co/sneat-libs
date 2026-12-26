@@ -78,4 +78,28 @@ describe('SpacesMenuComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('leaves archived spaces out and offers a new family space instead', () => {
+    const c = component as unknown as {
+      onUserStateChanged(state: unknown): void;
+      $spacesToShow(): { id: string; type: string }[];
+    };
+    c.onUserStateChanged({
+      user: { uid: 'u1' },
+      record: {
+        title: 'User',
+        spaces: {
+          fam: { title: 'Old family', type: 'family', status: 'archived' },
+          club: { title: 'Old club', type: 'club', status: 'archived' },
+          me: { title: 'Me', type: 'personal' },
+          team: { title: 'Team', type: 'team', status: 'active' },
+        },
+      },
+    });
+    expect(c.$spacesToShow().map(({ id, type }) => [type, id])).toEqual([
+      ['family', ''],
+      ['personal', 'me'],
+      ['team', 'team'],
+    ]);
+  });
 });

@@ -20,6 +20,13 @@ describe('equalSpaceBriefs', () => {
     expect(equalSpaceBriefs(brief(), brief({ type: 'team', groupKind: undefined }))).toBe(false);
   });
 
+  it('detects archiving, and treats a missing status as active', () => {
+    expect(equalSpaceBriefs(brief(), brief({ status: 'archived' }))).toBe(
+      false,
+    );
+    expect(equalSpaceBriefs(brief(), brief({ status: 'active' }))).toBe(true);
+  });
+
   it('keeps legacy briefs without groupKind equal', () => {
     expect(
       equalSpaceBriefs(

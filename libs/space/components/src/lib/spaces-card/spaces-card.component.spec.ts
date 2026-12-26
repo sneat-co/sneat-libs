@@ -884,6 +884,131 @@ describe('SpacesCardComponent', () => {
     );
   });
 
+  // --- Archived spaces ---
+
+  const home = (title: string, status?: 'active' | 'archived') => ({
+    title,
+    type: 'group',
+    groupKind: 'housemates',
+    roles: ['owner'],
+    userContactID: 'u1',
+    ...(status ? { status } : {}),
+  });
+
+  function signInWith(spaces: Record<string, unknown>): void {
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'owner', isAnonymous: false },
+      record: { title: 'Owner', spaces },
+    } as unknown as ISneatUserState);
+  }
+
+  type ArchiveCard = Card & {
+    showAdd(): boolean;
+    spaces(): { id: string }[] | undefined;
+    archivedSpaceContexts(): { id: string; brief: { status?: string } }[];
+  };
+
+  it('keeps archived spaces apart from the list, with the same filters', () => {
+    fixture.componentRef.destroy();
+    signInWith({
+      legacy: home('A legacy'),
+      active: home('B active', 'active'),
+      old: home('Old', 'archived'),
+      oldFriends: { ...home('Old friends', 'archived'), groupKind: 'friends' },
+      oldChild: { ...home('Child', 'archived'), parentSpaceID: 'committedme' },
+    });
+    const card = createCard('housemates') as unknown as ArchiveCard;
+    expect(card.spaces()?.map(({ id }) => id)).toEqual(['legacy', 'active']);
+    expect(card.archivedSpaceContexts()).toEqual([
+      expect.objectContaining({
+        id: 'old',
+        brief: expect.objectContaining({ status: 'archived' }),
+      }),
+    ]);
+    expect(card.showAdd()).toBe(false);
+  });
+
+  it('opens the add form when every space is archived', () => {
+    fixture.componentRef.destroy();
+    signInWith({ old: home('Old', 'archived') });
+    const card = createCard('housemates') as unknown as ArchiveCard;
+    expect(card.showAdd()).toBe(true);
+  });
+
+  it('lets the name of an archived space, but not of an active one, be used again', () => {
+    fixture.componentRef.destroy();
+    signInWith({ old: home('Old', 'archived'), now: home('Now') });
+    const card = createCard('housemates') as unknown as ArchiveCard;
+    card.spaceName.set('Now');
+    card.addSpace();
+    TestBed.tick();
+    expect(createSpace).not.toHaveBeenCalled();
+    card.spaceName.set('Old');
+    card.addSpace();
+    TestBed.tick();
+    expect(createSpace).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: 'Old' }),
+    );
+  });
+
+  // Creates "Home" with a lost response and presses "Start over".
+  function startOverAfterLostResponse() {
+    fixture.componentRef.destroy();
+    signInWith({});
+    createSpace.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 0 })),
+    );
+    const card = createCard('housemates') as unknown as ArchiveCard & {
+      discardPendingCreation(): void;
+    };
+    const create = () => {
+      card.spaceName.set('Home');
+      card.addSpace();
+      TestBed.tick();
+      return createSpace.mock.lastCall?.[0].requestID as string;
+    };
+    const firstID = create();
+    card.discardPendingCreation();
+    return { create, firstID };
+  }
+
+  it.each(['Home', 'Renamed home'])(
+    'sends a new request ID after a successful retry, with that space archived as "%s"',
+    (archivedTitle) => {
+      const { create, firstID } = startOverAfterLostResponse();
+      expect(create()).toBe(firstID); // the retry, which succeeds
+      signInWith({ s1: home(archivedTitle, 'archived') });
+      TestBed.tick();
+      expect(create()).not.toBe(firstID);
+      expect(createSpace).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('sends a new request ID when the uncertain request created a since archived space', () => {
+    const { create, firstID } = startOverAfterLostResponse();
+    signInWith({ s1: home('Home', 'archived') });
+    TestBed.tick();
+    expect(create()).not.toBe(firstID);
+    expect(createSpace).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not take an archived space for the result of an uncertain request', () => {
+    fixture.componentRef.destroy();
+    seedDraft({ status: 'submitting' });
+    signInWith({ old: home('Seeded home', 'archived') });
+    const card = createCard('housemates') as unknown as ArchiveCard;
+    TestBed.tick();
+    expect(card.pendingCreation()?.status).toBe('submitting');
+
+    signInWith({
+      old: home('Seeded home', 'archived'),
+      landed: home('Seeded home', 'active'),
+    });
+    TestBed.tick();
+    expect(card.pendingCreation()).toBeUndefined();
+  });
+
   describe('rendered', () => {
     function render(canAdd = true): HTMLElement {
       fixture.componentRef.destroy();
@@ -936,6 +1061,48 @@ describe('SpacesCardComponent', () => {
       const el = render();
       expect(el.innerHTML).toContain('may still be finishing');
       expect(hasButton(el, 'Start over')).toBe(true);
+    });
+
+    it('shows no Archived row without archived spaces', () => {
+      signInWith({ now: home('Now') });
+      expect(render().querySelector('ion-accordion')).toBeNull();
+    });
+
+    it('lists archived spaces, with links, in a collapsed Archived row', () => {
+      signInWith({
+        now: home('Now'),
+        old1: home('Old 1', 'archived'),
+        old2: home('Old 2', 'archived'),
+      });
+      const el = render();
+      const group = el.querySelector('ion-accordion-group') as HTMLElement & {
+        value?: string;
+      };
+      expect(group.value).toBeUndefined();
+      expect(
+        group.querySelector('ion-item[slot="header"]')?.innerHTML,
+      ).toContain('Archived (2)');
+      const rows = (parent: Element | null) =>
+        Array.from(
+          parent?.querySelectorAll('sneat-spaces-list ion-item') ?? [],
+        );
+      const archived = rows(group.querySelector('[slot="content"]'));
+      expect(archived.map((row) => row.innerHTML)).toEqual([
+        expect.stringContaining('Old 1'),
+        expect.stringContaining('Old 2'),
+      ]);
+      // The normal list holds the rest, and no card is nested in the card.
+      expect(rows(el.querySelector('ion-list'))).toHaveLength(1);
+      expect(el.querySelectorAll('ion-card')).toHaveLength(1);
+
+      const navigateByUrl = vi
+        .spyOn(TestBed.inject(Router), 'navigateByUrl')
+        .mockResolvedValue(true);
+      (archived[0] as HTMLElement).click();
+      expect(String(navigateByUrl.mock.calls[0][0])).toBe('/space/group/old1');
+      expect(navigateToSpace).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'old1', type: 'group' }),
+      );
     });
   });
 });

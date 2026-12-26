@@ -20,6 +20,24 @@
         [allowLeave]="true"
       />
     </ion-list>
+    @let archivedSpaces = archivedSpaceContexts();
+    @if (archivedSpaces.length) {
+      <ion-accordion-group>
+        <ion-accordion value="archived" style="background: transparent">
+          <ion-item slot="header">
+            <ion-label color="medium"
+              >Archived ({{ archivedSpaces.length }})</ion-label
+            >
+          </ion-item>
+          <div slot="content">
+            <sneat-spaces-list
+              [userID]="currentUserID"
+              [spaces]="archivedSpaces"
+            />
+          </div>
+        </ion-accordion>
+      </ion-accordion-group>
+    }
   } @else if (signedOut()) {
     <ion-list>
       <ion-item>
