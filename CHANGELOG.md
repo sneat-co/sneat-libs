@@ -1,3 +1,9 @@
+## 0.27.65 (2026-12-26)
+
+### 🩹 Fixes
+
+- Add `status` to Space briefs, `isSpaceArchived()` to @sneat/core, and `archiveSpace()`/`restoreSpace()` to `SpaceService`; leave archived Spaces out of Space lists and automatic redirects, and list them under "Archived" in `SpacesCardComponent`. ([90dbe5a](https://github.com/sneat-co/sneat-libs/commit/90dbe5a))
+
 ## 0.27.64 (2026-12-16)
 
 ### 🩹 Fixes
