@@ -204,6 +204,8 @@ describe('SpacesCardComponent', () => {
     guest['spaceName'].set('Friday regulars');
     guest['addSpace']();
     TestBed.tick();
+    const requestID = guest['pendingCreation']()?.request.requestID;
+    expect(requestID).toBeTruthy();
     expect(createSpace).not.toHaveBeenCalled();
 
     userState$.next({
@@ -226,7 +228,7 @@ describe('SpacesCardComponent', () => {
     expect(createSpace).toHaveBeenCalledExactlyOnceWith({
       title: 'Friday regulars',
       type: 'group',
-      requestID: expect.any(String),
+      requestID,
       groupKind: undefined,
     });
     expect(navigateToSpace).toHaveBeenCalledOnce();
