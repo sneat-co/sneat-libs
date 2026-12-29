@@ -1,3 +1,13 @@
+## 0.27.66 (2026-12-29)
+
+### 🩹 Fixes
+
+- Create a top-level group from the unfiltered Spaces card and restore its draft after sign-in. ([183a1dc](https://github.com/sneat-co/sneat-libs/commit/183a1dc))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.65 (2026-12-26)
 
 ### 🩹 Fixes
