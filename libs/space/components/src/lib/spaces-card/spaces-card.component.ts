@@ -554,11 +554,17 @@ export class SpacesCardComponent implements OnInit {
     });
   }
 
+  // The unfiltered card creates top-level groups. Teams require a parent
+  // and a different endpoint. Keep the listing filter optional.
+  private get creationType(): SpaceType {
+    return this.spaceType ?? (this.parentSpaceID ? 'team' : 'group');
+  }
+
   public ngOnInit(): void {
     this.pendingCreation.set(
       readPendingSpaceCreation(
         returnPath(this.router.url),
-        this.spaceType ?? 'team',
+        this.creationType,
         this.groupKind,
       ),
     );
@@ -621,7 +627,7 @@ export class SpacesCardComponent implements OnInit {
         ? previous.request.requestID
         : newRequestID();
     const request: ICreateSpaceRequest = {
-      type: this.spaceType ?? 'team',
+      type: this.creationType,
       groupKind: this.groupKind,
       title,
       requestID,
