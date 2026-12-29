@@ -188,6 +188,50 @@ describe('SpacesCardComponent', () => {
     expect(c.spaces()?.[0]?.brief?.title).toBe('Family');
   });
 
+  it('restores a draft on the unfiltered card and creates a top-level group', () => {
+    fixture.componentRef.destroy();
+    const unfilteredCard = () => {
+      const card = TestBed.runInInjectionContext(
+        () => new SpacesCardComponent(),
+      );
+      card.ngOnInit();
+      TestBed.tick();
+      return card;
+    };
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    userState$.next({ status: 'notAuthenticated' });
+    const guest = unfilteredCard();
+    guest['spaceName'].set('Friday regulars');
+    guest['addSpace']();
+    TestBed.tick();
+    expect(createSpace).not.toHaveBeenCalled();
+
+    userState$.next({
+      status: 'authenticated',
+      user: { uid: 'owner', isAnonymous: false },
+      record: {
+        title: 'Owner',
+        spaces: {
+          home: { title: 'Home', type: 'family', roles: ['owner'] },
+        },
+      },
+    } as ISneatUserState);
+    const card = unfilteredCard();
+    expect(card['spaces']()?.map((space) => space.id)).toEqual(['home']);
+    expect(card['spaceName']()).toBe('Friday regulars');
+    expect(createSpace).not.toHaveBeenCalled();
+
+    card['addSpace']();
+    TestBed.tick();
+    expect(createSpace).toHaveBeenCalledExactlyOnceWith({
+      title: 'Friday regulars',
+      type: 'group',
+      requestID: expect.any(String),
+      groupKind: undefined,
+    });
+    expect(navigateToSpace).toHaveBeenCalledOnce();
+  });
+
   it('uses neutral copy while preserving a group/housemates creation request', () => {
     fixture.componentRef.destroy();
     component.spaceType = 'group';
