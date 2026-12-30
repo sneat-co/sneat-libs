@@ -1,16 +1,34 @@
 @let userCountryID = $userCountryID();
 @let userHasCountry = $userHasCountry();
+@let awaitingRecord = $awaitingRecord();
 
-@if (doNotHide() || ($ipCountry() && !userHasCountry)) {
+@if (doNotHide() || (!awaitingRecord && $ipCountry() && !userHasCountry)) {
   <ion-card>
-    @if (userHasCountry || !$ipCountry()) {
-      <ion-card-content>
-        <sneat-country-input
-          label="Country of residence"
-          [canReset]="false"
-          [countryID]="userCountryID || ''"
-          (countryIDChange)="onCountryOfResidenceChanged($event)"
-        />
+    @if (
+      awaitingRecord || userHasCountry || !$ipCountry() || $choosingCountry()
+    ) {
+      <ion-card-content
+        [attr.inert]="$saving() || awaitingRecord ? '' : null"
+        [attr.aria-busy]="$saving() || awaitingRecord"
+      >
+        @for (version of [$pickerVersion()]; track version) {
+          <sneat-country-input
+            label="Country of residence"
+            [canReset]="false"
+            [countryID]="userHasCountry ? userCountryID : ''"
+            (countryIDChange)="onCountryOfResidenceChanged($event)"
+          />
+        }
+        @if ($choosingCountry() && $ipCountry() && !userHasCountry) {
+          <ion-button
+            fill="clear"
+            [disabled]="$saving()"
+            (click)="backToQuestion()"
+          >
+            <ion-icon name="arrow-back-outline" slot="start" />
+            <ion-label style="text-transform: none">Back</ion-label>
+          </ion-button>
+        }
       </ion-card-content>
     } @else {
       <ion-card-header>
@@ -34,9 +52,16 @@
             ></ion-label
           >
         </ion-button>
-        <ion-button color="light" [disabled]="$saving()">
+        <ion-button
+          class="sneat-choose-country"
+          color="light"
+          [disabled]="$saving()"
+          (click)="chooseCountry()"
+        >
           <ion-icon name="list-outline" slot="start" />
-          <ion-label style="text-transform: none">Choose county</ion-label>
+          <ion-label style="text-transform: none"
+            >Choose another country</ion-label
+          >
         </ion-button>
       </ion-card-content>
     }
