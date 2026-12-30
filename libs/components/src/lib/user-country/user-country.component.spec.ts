@@ -519,6 +519,26 @@ describe('UserCountryComponent registration currency', () => {
     );
   });
 
+  it('keeps the card mounted when the saved country arrives before the HTTP response', async () => {
+    await signIn();
+    const heading = screen.querySelector('h2');
+    expect(heading?.textContent?.trim()).toBe('Country of residence');
+    click('Yes, my primary residence is in United States 🇺🇸');
+
+    await signIn('US');
+    expect(screen.querySelector('h2')).toBe(heading);
+    expect(screen.textContent).toContain('Saving your country');
+    expect(api.get).not.toHaveBeenCalled();
+
+    countrySave.next(undefined);
+    fixture.detectChanges();
+    expect(screen.querySelector('h2')).toBe(heading);
+    expect(heading?.textContent?.trim()).toBe('Preferred currency');
+    expect(screen.ownerDocument.activeElement).toBe(heading);
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('users/primary_currency');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('keeps an existing currency even if the country suggests another', async () => {
     api.get.mockReturnValue(of({ ...suggestion, primaryCurrency: 'GBP' }));
     await confirmCountry();
