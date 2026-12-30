@@ -1,3 +1,13 @@
+## 0.27.67 (2026-12-30)
+
+### 🩹 Fixes
+
+- Add `updateSpaceTitle()` to `SpaceService`, for an owner or admin to rename a Space. ([0c68cfa](https://github.com/sneat-co/sneat-libs/commit/0c68cfa))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.66 (2026-12-29)
 
 ### 🩹 Fixes
