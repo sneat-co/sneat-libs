@@ -1,3 +1,13 @@
+## 0.27.68 (2026-12-30)
+
+### 🩹 Fixes
+
+- The country card's "Choose another country" button opens the searchable list. A failed save can be tried again, keyboard focus stays in the card, and the card waits for the record of a person who has just signed in. ([ae91fee](https://github.com/sneat-co/sneat-libs/commit/ae91fee))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.67 (2026-12-30)
 
 ### 🩹 Fixes
