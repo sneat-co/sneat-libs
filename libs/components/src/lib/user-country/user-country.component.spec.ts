@@ -28,7 +28,7 @@ describe('UserCountryComponent card', () => {
   let logError: ReturnType<typeof vi.fn>;
   let userState: BehaviorSubject<{
     user: { uid: string };
-    record: { countryID?: string };
+    record?: { countryID?: string };
   }>;
   let fixture: ComponentFixture<UserCountryComponent>;
   let host: HTMLElement;
@@ -311,6 +311,37 @@ describe('UserCountryComponent card', () => {
 
     expect(dropdown()?.value).toBe('DE');
     expect(logError).not.toHaveBeenCalled();
+  });
+
+  it("shows and accepts nothing until a new person's own record arrives", async () => {
+    await openCard({ countryID: 'GB', doNotHide: true });
+
+    userState.next({ user: { uid: 'b' } }); // loading
+    await settle();
+
+    expect(dropdown()).toBeNull();
+    expect(picker()?.hasAttribute('inert')).toBe(true);
+    await pickFromList('France');
+    expect(setUserCountry).not.toHaveBeenCalled();
+
+    userState.next({ user: { uid: 'b' }, record: { countryID: 'DE' } });
+    await settle();
+
+    expect(dropdown()?.value).toBe('DE');
+    expect(picker()?.hasAttribute('inert')).toBe(false);
+    await pickFromDropdown('FR');
+    expect(setUserCountry.mock.calls).toEqual([['FR']]);
+  });
+
+  it('disappears after a successful save with the default visibility', async () => {
+    await openCard();
+    await press('Yes, my primary residence');
+    expect(host.querySelector('ion-card')).not.toBeNull();
+
+    save.next();
+    await settle();
+
+    expect(host.querySelector('ion-card')).toBeNull();
   });
 
   it('ignores a late failure after the card is destroyed', async () => {

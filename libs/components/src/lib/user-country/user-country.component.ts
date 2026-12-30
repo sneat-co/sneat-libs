@@ -80,6 +80,8 @@ export class UserCountryComponent
   /** The signed-in person, and how many times another one has replaced them. */
   private uid?: string;
   private accountChanges = 0;
+  /** Another person signed in and their record has not arrived yet. */
+  protected readonly $awaitingRecord = signal(false);
   private isDestroyed = false;
   private focusTimer?: ReturnType<typeof setTimeout>;
 
@@ -92,12 +94,15 @@ export class UserCountryComponent
           if (this.uid && uid !== this.uid) {
             this.accountChanges++;
             this.$choosingCountry.set(false);
+            this.$userCountryID.set('');
+            this.$awaitingRecord.set(true);
             this.onSaveEnded();
           }
           this.uid = uid;
         }
         if (user.record) {
           this.$userCountryID.set(user?.record?.countryID || '--');
+          this.$awaitingRecord.set(false);
         }
       });
   }
@@ -234,7 +239,7 @@ export class UserCountryComponent
   }
 
   protected setCountry(countryID?: string, refocusPicker = false): void {
-    if (!countryID || this.$saving()) {
+    if (!countryID || this.$saving() || this.$awaitingRecord()) {
       return;
     }
     this.$saving.set(true);

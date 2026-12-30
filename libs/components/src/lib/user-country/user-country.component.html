@@ -1,12 +1,15 @@
 @let userCountryID = $userCountryID();
 @let userHasCountry = $userHasCountry();
+@let awaitingRecord = $awaitingRecord();
 
-@if (doNotHide() || ($ipCountry() && !userHasCountry)) {
+@if (doNotHide() || (!awaitingRecord && $ipCountry() && !userHasCountry)) {
   <ion-card>
-    @if (userHasCountry || !$ipCountry() || $choosingCountry()) {
+    @if (
+      awaitingRecord || userHasCountry || !$ipCountry() || $choosingCountry()
+    ) {
       <ion-card-content
-        [attr.inert]="$saving() ? '' : null"
-        [attr.aria-busy]="$saving()"
+        [attr.inert]="$saving() || awaitingRecord ? '' : null"
+        [attr.aria-busy]="$saving() || awaitingRecord"
       >
         @for (version of [$pickerVersion()]; track version) {
           <sneat-country-input
