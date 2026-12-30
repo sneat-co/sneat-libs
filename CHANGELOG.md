@@ -1,3 +1,13 @@
+## 0.27.69 (2026-12-30)
+
+### 🩹 Fixes
+
+- Offer an optional preferred currency after confirming the user's country of residence. ([df1e8cf](https://github.com/sneat-co/sneat-libs/commit/df1e8cf))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.68 (2026-12-30)
 
 ### 🩹 Fixes
