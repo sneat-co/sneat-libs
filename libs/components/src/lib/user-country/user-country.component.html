@@ -5,7 +5,9 @@
 } @else if (
   doNotHide() ||
   (!$awaitingRecord() &&
-    ($confirmedCountry() || ($userCountryID() && !$userHasCountry())))
+    ($savingCountry() ||
+      $confirmedCountry() ||
+      ($userCountryID() && !$userHasCountry())))
 ) {
   <ion-card>
     <ion-item-divider color="light">
