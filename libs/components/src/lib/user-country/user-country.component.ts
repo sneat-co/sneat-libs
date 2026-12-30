@@ -67,6 +67,8 @@ export class UserCountryComponent
   protected isCountryDetectionStarted = false;
   protected readonly $detectingCountry = signal(false);
   protected readonly $saving = signal(false);
+  /** The person said the detected country is wrong: show the full list. */
+  protected readonly $choosingCountry = signal(false);
 
   public readonly doNotHide = input(false);
 

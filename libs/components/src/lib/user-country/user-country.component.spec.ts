@@ -144,3 +144,71 @@ describe('UserCountryComponent', () => {
     expect(component.doNotHide()).toBe(false);
   });
 });
+
+describe('UserCountryComponent card', () => {
+  const setUserCountry = vi.fn(() => of({}));
+
+  async function openCard(): Promise<{
+    fixture: ComponentFixture<UserCountryComponent>;
+    host: HTMLElement;
+  }> {
+    setUserCountry.mockClear();
+    await TestBed.configureTestingModule({
+      imports: [UserCountryComponent],
+      providers: [
+        { provide: ErrorLogger, useValue: { logError: vi.fn() } },
+        { provide: HttpClient, useValue: { get: () => of('GB') } },
+        {
+          provide: SneatUserService,
+          useValue: {
+            userState: new BehaviorSubject({ record: {} }),
+            setUserCountry,
+          },
+        },
+        {
+          provide: CountriesLoaderService,
+          useValue: {
+            getCountryByID: () =>
+              Promise.resolve({
+                id: 'GB',
+                emoji: '🇬🇧',
+                title: 'United Kingdom',
+              }),
+          },
+        },
+      ],
+    })
+      .overrideComponent(UserCountryComponent, {
+        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(UserCountryComponent);
+    fixture.componentRef.setInput('doNotHide', true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return { fixture, host: fixture.nativeElement };
+  }
+
+  const button = (host: HTMLElement, text: string) =>
+    [...host.querySelectorAll<HTMLElement>('ion-button')].find((b) =>
+      b.textContent?.includes(text),
+    );
+
+  it('opens the full country list when the detected country is wrong', async () => {
+    const { fixture, host } = await openCard();
+    expect(host.textContent).toContain('United Kingdom');
+    expect(host.querySelector('sneat-country-input')).toBeNull();
+
+    button(host, 'Choose another country')?.click();
+    fixture.detectChanges();
+
+    expect(host.querySelector('sneat-country-input')).not.toBeNull();
+    expect(setUserCountry).not.toHaveBeenCalled();
+  });
+
+  it('saves the detected country when the person confirms it', async () => {
+    const { host } = await openCard();
+    button(host, 'Yes, my primary residence')?.click();
+    expect(setUserCountry).toHaveBeenCalledWith('GB');
+  });
+});
