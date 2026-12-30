@@ -122,4 +122,15 @@ describe('SpaceService', () => {
     await firstValueFrom(TestBed.inject(SpaceService)[method]('s1'));
     expect(post).toHaveBeenCalledExactlyOnceWith(endpoint, { spaceID: 's1' });
   });
+
+  it('updateSpaceTitle posts the space ID and the title', async () => {
+    post.mockReturnValue(of(undefined));
+    await firstValueFrom(
+      TestBed.inject(SpaceService).updateSpaceTitle('s1', 'New name'),
+    );
+    expect(post).toHaveBeenCalledExactlyOnceWith('spaces/update_space_title', {
+      spaceID: 's1',
+      title: 'New name',
+    });
+  });
 });
