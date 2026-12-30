@@ -1,44 +1,116 @@
-@let userCountryID = $userCountryID();
-@let userHasCountry = $userHasCountry();
-
-@if (doNotHide() || ($ipCountry() && !userHasCountry)) {
+@if ($result()) {
+  <p #resultMessage tabindex="-1" role="status" class="ion-padding-horizontal">
+    {{ $result() }}
+  </p>
+} @else if (
+  $confirmedCountry() || doNotHide() || ($userCountryID() && !$userHasCountry())
+) {
   <ion-card>
-    @if (userHasCountry || !$ipCountry()) {
-      <ion-card-content>
-        <sneat-country-input
-          label="Country of residence"
-          [canReset]="false"
-          [countryID]="userCountryID || ''"
-          (countryIDChange)="onCountryOfResidenceChanged($event)"
-        />
-      </ion-card-content>
-    } @else {
-      <ion-card-header>
-        <ion-card-title>
-          Is {{ $ipCountry()?.emoji }} {{ $ipCountry()?.title }} your country of
-          residence?
-        </ion-card-title>
-      </ion-card-header>
-      <ion-card-content>
-        <ion-button
-          [disabled]="$saving()"
-          color="primary"
-          class="ion-padding-end"
-          (click)="setCountry($ipCountryID())"
-        >
-          <ion-icon name="checkmark-outline" slot="start" />
-          <ion-label style="text-transform: none"
-            ><b
-              >Yes, my primary residence is in {{ $ipCountry()?.title }}
-              {{ $ipCountry()?.emoji }}</b
-            ></ion-label
+    <ion-item-divider color="light">
+      <ion-label class="ion-text-wrap">
+        <h2 #stepHeading tabindex="-1">
+          {{
+            $confirmedCountry() ? 'Preferred currency' : 'Country of residence'
+          }}
+        </h2>
+      </ion-label>
+    </ion-item-divider>
+    <ion-card-content>
+      @if ($confirmedCountry()) {
+        @if ($loadingCurrency()) {
+          <p role="status">Checking your preferred currency…</p>
+        } @else if ($currencyReview(); as review) {
+          @if ($editingCurrency()) {
+            <form
+              (submit)="
+                $event.preventDefault(); saveCurrency($currencyChoice())
+              "
+            >
+              <ion-input
+                label="Currency code"
+                labelPlacement="stacked"
+                helperText="Enter a three-letter code, such as EUR, GBP or USD."
+                autocapitalize="characters"
+                autocomplete="off"
+                [spellcheck]="false"
+                [maxlength]="3"
+                [disabled]="$savingCurrency()"
+                [value]="$currencyChoice()"
+                (ionInput)="updateCurrencyChoice($event.detail.value)"
+              />
+              <ion-button
+                type="submit"
+                [disabled]="!$currencyChoiceValid() || $savingCurrency()"
+              >
+                Save preferred currency
+              </ion-button>
+            </form>
+          } @else {
+            <ion-button
+              [disabled]="$savingCurrency()"
+              (click)="saveCurrency(review.suggestedCurrency)"
+            >
+              Use {{ review.suggestedCurrency }} as my default
+            </ion-button>
+            <ion-button
+              fill="outline"
+              [disabled]="$savingCurrency()"
+              (click)="chooseCurrency()"
+            >
+              Choose currency
+            </ion-button>
+          }
+        } @else {
+          <ion-button (click)="reviewCurrency()"
+            >Review currency again</ion-button
           >
-        </ion-button>
-        <ion-button color="light" [disabled]="$saving()">
-          <ion-icon name="list-outline" slot="start" />
-          <ion-label style="text-transform: none">Choose county</ion-label>
-        </ion-button>
-      </ion-card-content>
-    }
+        }
+        @if ($savingCurrency()) {
+          <p role="status">Saving your preferred currency…</p>
+        }
+        @if ($currencyError()) {
+          <p role="alert">{{ $currencyError() }}</p>
+        }
+        <ion-button
+          fill="clear"
+          [disabled]="$savingCurrency()"
+          (click)="skipCurrency()"
+          >Skip</ion-button
+        >
+      } @else {
+        @if ($savingCountry()) {
+          <p role="status">Saving your country…</p>
+        } @else if (
+          $choosingCountry() ||
+          $userHasCountry() ||
+          (!$ipCountry() && !$detectingCountry())
+        ) {
+          <sneat-country-input
+            label="Country of residence"
+            [canReset]="false"
+            [countryID]="$userHasCountry() ? $userCountryID() : ''"
+            (countryIDChange)="setCountry($event)"
+          />
+        } @else {
+          @if ($ipCountry(); as ipCountry) {
+            <p>
+              Is {{ ipCountry.emoji }} {{ ipCountry.title }} your country of
+              residence?
+            </p>
+            <ion-button (click)="setCountry(ipCountry.id)"
+              >Yes, confirm country</ion-button
+            >
+          } @else {
+            <p role="status">Looking up your country…</p>
+          }
+          <ion-button fill="outline" (click)="chooseCountry()"
+            >Choose country</ion-button
+          >
+        }
+        @if ($countryError()) {
+          <p role="alert">{{ $countryError() }}</p>
+        }
+      }
+    </ion-card-content>
   </ion-card>
 }

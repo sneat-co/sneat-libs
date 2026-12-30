@@ -1,172 +1,387 @@
-import { HttpClient, HttpHeaders } from '@angular/common/http';
 import {
+  HttpClient,
+  HttpErrorResponse,
+  HttpHeaders,
+} from '@angular/common/http';
+import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   computed,
   effect,
-  OnDestroy,
-  signal,
+  ElementRef,
   inject,
-  input
+  Injector,
+  input,
+  signal,
+  viewChild,
 } from '@angular/core';
 import {
   IonButton,
   IonCard,
   IonCardContent,
-  IonCardHeader,
-  IonCardTitle,
-  IonIcon,
+  IonInput,
+  IonItemDivider,
   IonLabel,
 } from '@ionic/angular';
+import { SneatApiService } from '@sneat/api';
 import { SneatUserService } from '@sneat/auth-core';
 import { ClassName, SneatBaseComponent } from '@sneat/ui';
-import { map, race, takeUntil } from 'rxjs';
+import { Subscription, take, takeUntil } from 'rxjs';
 import { CountryInputComponent } from '../country-input';
 import { ICountry, CountriesLoaderService } from '../country-selector';
 
-let ipCountryCached: string | undefined; // TODO: Should have expiration?
+interface CurrencyPreference {
+  readonly userID: string;
+  readonly revision: string;
+  readonly countryID?: string;
+  readonly primaryCurrency?: string;
+  readonly suggestedCurrency?: string;
+}
+
+const currencyCode = /^[A-Z]{3}$/;
+let ipCountryCached: string | undefined;
 
 @Component({
   imports: [
     CountryInputComponent,
-    IonCardContent,
-    IonCardHeader,
-    IonCardTitle,
     IonButton,
-    IonIcon,
-    IonLabel,
     IonCard,
+    IonCardContent,
+    IonInput,
+    IonItemDivider,
+    IonLabel,
   ],
-  providers: [
-    {
-      provide: ClassName,
-      useValue: 'UserCountryComponent',
-    },
-  ],
+  providers: [{ provide: ClassName, useValue: 'UserCountryComponent' }],
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'sneat-user-country',
   templateUrl: './user-country.component.html',
+  styles: [
+    `
+      ion-item-divider h2 {
+        font-size: 1rem;
+        margin-block: 0.5rem;
+      }
+
+      ion-button {
+        max-width: 100%;
+        white-space: normal;
+      }
+    `,
+  ],
 })
-export class UserCountryComponent
-  extends SneatBaseComponent
-  implements OnDestroy
-{
+export class UserCountryComponent extends SneatBaseComponent {
   private readonly httpClient = inject(HttpClient);
+  private readonly api = inject(SneatApiService);
   private readonly userService = inject(SneatUserService);
   private readonly countriesLoader = inject(CountriesLoaderService);
-
-  protected readonly $ipCountryID = signal('');
-  protected readonly $ipCountry = signal<ICountry | undefined>(undefined);
-
-  protected readonly $userCountryID = signal<string>('');
-  protected readonly $userHasCountry = computed(() => {
-    const userCountryID = this.$userCountryID();
-    return !!userCountryID && userCountryID !== '--';
-  });
-
-  protected isCountryDetectionStarted = false;
-  protected readonly $detectingCountry = signal(false);
-  protected readonly $saving = signal(false);
+  private readonly injector = inject(Injector);
+  private readonly stepHeading =
+    viewChild<ElementRef<HTMLElement>>('stepHeading');
+  private readonly currencyInput = viewChild(IonInput);
+  private readonly resultMessage =
+    viewChild<ElementRef<HTMLElement>>('resultMessage');
 
   public readonly doNotHide = input(false);
 
-  private trackUserRecord(): void {
-    this.userService.userState
-      .pipe(takeUntil(this.destroyed$))
-      .subscribe((user) => {
-        if (user.record) {
-          this.$userCountryID.set(user?.record?.countryID || '--');
-        }
-      });
-  }
+  protected readonly $ipCountry = signal<ICountry | undefined>(undefined);
+  protected readonly $detectingCountry = signal(false);
+  protected readonly $choosingCountry = signal(false);
+  protected readonly $userCountryID = signal('');
+  protected readonly $userHasCountry = computed(() => {
+    const countryID = this.$userCountryID();
+    return !!countryID && countryID !== '--';
+  });
+  protected readonly $savingCountry = signal(false);
+  protected readonly $countryError = signal('');
+
+  protected readonly $confirmedCountry = signal('');
+  protected readonly $currencyReview = signal<CurrencyPreference | undefined>(
+    undefined,
+  );
+  protected readonly $loadingCurrency = signal(false);
+  protected readonly $savingCurrency = signal(false);
+  protected readonly $currencyError = signal('');
+  protected readonly $editingCurrency = signal(false);
+  protected readonly $currencyChoice = signal('');
+  protected readonly $currencyChoiceValid = computed(() =>
+    currencyCode.test(this.$currencyChoice()),
+  );
+  protected readonly $result = signal('');
+
+  private userID?: string;
+  private userRequests = new Subscription();
+  private currencyLookup?: Subscription;
+  private countryDetectionStarted = false;
 
   constructor() {
     super();
-    this.trackUserRecord();
-    // this.getIpCountry();
+    this.subs.add(this.userRequests);
+    this.userService.userState
+      .pipe(takeUntil(this.destroyed$))
+      .subscribe((user) => {
+        const userID =
+          user.status === 'authenticated' ? user.user?.uid : undefined;
+        if (userID !== this.userID) {
+          this.userID = userID;
+          this.userRequests.unsubscribe();
+          this.userRequests = new Subscription();
+          this.subs.add(this.userRequests);
+          this.$savingCountry.set(false);
+          this.$countryError.set('');
+          this.$choosingCountry.set(false);
+          this.clearCurrencyStep();
+          this.$result.set('');
+        }
+        this.$userCountryID.set(
+          userID && user.record ? user.record.countryID || '--' : '',
+        );
+      });
     effect(() => {
-      const userCountryID = this.$userCountryID();
-      if (
-        userCountryID === '--' &&
-        // It looks like using signal here can cause an infinite loop
-        !this.isCountryDetectionStarted
-      ) {
+      if (this.$userCountryID() === '--' && !this.countryDetectionStarted) {
         this.getIpCountry();
       }
     });
   }
 
-  protected onCountryOfResidenceChanged(countryID: string): void {
-    this.setCountry(countryID);
+  private getIpCountry(): void {
+    this.countryDetectionStarted = true;
+    this.$detectingCountry.set(true);
+    if (ipCountryCached) {
+      this.loadDetectedCountry(ipCountryCached);
+      return;
+    }
+    this.httpClient
+      .get('https://ipapi.co/country', {
+        headers: new HttpHeaders({ Accept: 'text/plain' }),
+        responseType: 'text',
+      })
+      .pipe(takeUntil(this.destroyed$))
+      .subscribe({
+        next: (countryID) => {
+          ipCountryCached = countryID;
+          this.loadDetectedCountry(countryID);
+        },
+        error: (error) => {
+          this.$detectingCountry.set(false);
+          this.errorLogger.logError(error, 'Failed to detect country', {
+            show: false,
+          });
+        },
+      });
   }
 
-  private getIpCountry(): void {
-    if (this.isCountryDetectionStarted) {
-      return;
-    }
-    this.isCountryDetectionStarted = true;
-    if (ipCountryCached) {
-      this.$ipCountryID.set(ipCountryCached);
-      this.countriesLoader.getCountryByID(ipCountryCached).then((country) => {
-        this.$ipCountry.set(country);
-      });
-      return;
-    }
-    this.$detectingCountry.set(true);
-    // console.log('UserCountryComponent: Detecting IP country...');
-    race(
-      this.httpClient
-        .get<string>('https://ipapi.co/country', {
-          headers: new HttpHeaders({
-            Accept: 'text/plain',
-          }),
-          responseType: 'text' as 'json',
-        })
-        .pipe(
-          map((country) => ({ source: 'https://ipapi.co/country', country })),
-        ),
-    ).subscribe({
-      next: (response) => {
-        // console.log('UserCountryComponent: Got IP country:', response);
-        const ipCountryID = response.country;
-        ipCountryCached = ipCountryID;
-        this.$ipCountryID.set(ipCountryID);
-        this.countriesLoader.getCountryByID(ipCountryID).then((country) => {
-          this.$ipCountry.set(country);
-        });
-        this.$detectingCountry.set(false);
-      },
-      error: (err) => {
-        this.$detectingCountry.set(false);
-        // console.error('UserCountryComponent: Failed to get IP country', err);
-        this.errorLogger.logError(
-          err,
-          'UserCountryComponent: Failed to get IP country',
-          {
-            show: false,
-          },
-        );
-      },
+  private loadDetectedCountry(countryID: string): void {
+    this.countriesLoader.getCountryByID(countryID).then((country) => {
+      this.$ipCountry.set(country);
+      this.$detectingCountry.set(false);
     });
+  }
+
+  protected chooseCountry(): void {
+    this.$choosingCountry.set(true);
+    this.focusAfterRender(() => this.stepHeading()?.nativeElement.focus());
   }
 
   protected setCountry(countryID?: string): void {
-    if (!countryID) {
+    const userID = this.userID;
+    if (
+      !userID ||
+      userID !== this.userService.currentUserID ||
+      !countryID ||
+      countryID === '--' ||
+      countryID === this.$userCountryID() ||
+      this.$savingCountry()
+    ) {
       return;
     }
-    this.$saving.set(true);
-    this.userService.setUserCountry(countryID).subscribe({
-      next: () => {
-        // console.log('UserCountryComponent: User country set to', countryID);
-        this.$userCountryID.set(countryID);
-      },
-      error: (err) => {
-        this.errorLogger.logError(
-          err,
-          'UserCountryComponent: Failed to set user country',
-        );
-        this.$saving.set(false);
-      },
+    const offerCurrency = !this.doNotHide() && !this.$userHasCountry();
+    this.$savingCountry.set(true);
+    this.$countryError.set('');
+    this.userRequests.add(
+      this.userService
+        .setUserCountry(countryID)
+        .pipe(take(1))
+        .subscribe({
+          next: () => {
+            this.$savingCountry.set(false);
+            this.$userCountryID.set(countryID);
+            if (offerCurrency) {
+              this.$confirmedCountry.set(countryID);
+              this.reviewCurrency();
+            }
+            this.focusAfterRender(() =>
+              this.stepHeading()?.nativeElement.focus(),
+            );
+          },
+          error: (error) => {
+            this.$savingCountry.set(false);
+            this.$countryError.set(
+              'Couldn’t save your country. Please try again.',
+            );
+            this.errorLogger.logError(error, 'Failed to save user country', {
+              show: false,
+            });
+            this.focusAfterRender(() =>
+              this.stepHeading()?.nativeElement.focus(),
+            );
+          },
+        }),
+    );
+  }
+
+  protected reviewCurrency(): void {
+    const userID = this.userID;
+    const countryID = this.$confirmedCountry();
+    if (
+      !userID ||
+      userID !== this.userService.currentUserID ||
+      !countryID ||
+      this.$loadingCurrency()
+    ) {
+      return;
+    }
+    this.$currencyError.set('');
+    this.$loadingCurrency.set(true);
+    this.currencyLookup = this.api
+      .get<CurrencyPreference>('users/primary_currency')
+      .pipe(take(1))
+      .subscribe({
+        next: (preference) => {
+          this.$loadingCurrency.set(false);
+          if (
+            preference?.userID !== userID ||
+            preference.countryID !== countryID ||
+            typeof preference.revision !== 'string' ||
+            !/^(?:0|[1-9]\d*)$/.test(preference.revision)
+          ) {
+            this.$currencyError.set(
+              'Your profile changed. Review your preferred currency again.',
+            );
+            return;
+          }
+          if (preference.primaryCurrency) {
+            this.finishCurrency(
+              `Your preferred currency is ${preference.primaryCurrency}.`,
+            );
+            return;
+          }
+          this.$currencyReview.set(preference);
+          this.$editingCurrency.set(
+            !currencyCode.test(preference.suggestedCurrency ?? ''),
+          );
+        },
+        error: (error) => {
+          this.$loadingCurrency.set(false);
+          this.$currencyError.set(
+            'Couldn’t load your preferred currency. Try again or skip this step.',
+          );
+          this.errorLogger.logError(
+            error,
+            'Failed to load currency preference',
+            { show: false },
+          );
+        },
+      });
+    this.userRequests.add(this.currencyLookup);
+  }
+
+  protected chooseCurrency(): void {
+    this.$editingCurrency.set(true);
+    this.focusAfterRender(() => {
+      void this.currencyInput()
+        ?.getInputElement()
+        .then((input) => input?.focus());
     });
+  }
+
+  protected updateCurrencyChoice(value?: string | null): void {
+    this.$currencyChoice.set((value ?? '').trim().toUpperCase());
+    this.$currencyError.set('');
+  }
+
+  protected saveCurrency(currency?: string): void {
+    const review = this.$currencyReview();
+    if (
+      !review ||
+      review.userID !== this.userID ||
+      review.userID !== this.userService.currentUserID ||
+      !currency ||
+      !currencyCode.test(currency) ||
+      this.$savingCurrency()
+    ) {
+      return;
+    }
+    this.$savingCurrency.set(true);
+    this.$currencyError.set('');
+    this.userRequests.add(
+      this.api
+        .post<void>('users/set_primary_currency', {
+          userID: review.userID,
+          expectedRevision: review.revision,
+          currency,
+        })
+        .pipe(take(1))
+        .subscribe({
+          next: () =>
+            this.finishCurrency(
+              `${currency} saved as your preferred currency.`,
+            ),
+          error: (error) => {
+            this.$savingCurrency.set(false);
+            if (error instanceof HttpErrorResponse && error.status === 400) {
+              this.$currencyError.set(
+                'Choose a supported currency code or skip this step.',
+              );
+              this.chooseCurrency();
+            } else {
+              this.$currencyReview.set(undefined);
+              this.$currencyError.set(
+                'Couldn’t save your preferred currency. Review it again or skip this step.',
+              );
+            }
+            this.errorLogger.logError(
+              error,
+              'Failed to save currency preference',
+              { show: false },
+            );
+          },
+        }),
+    );
+  }
+
+  protected skipCurrency(): void {
+    if (!this.$savingCurrency()) {
+      this.finishCurrency('Country saved.');
+    }
+  }
+
+  private finishCurrency(message: string): void {
+    this.clearCurrencyStep();
+    this.$result.set(message);
+    this.focusAfterRender(() => this.resultMessage()?.nativeElement.focus());
+  }
+
+  private clearCurrencyStep(): void {
+    this.currencyLookup?.unsubscribe();
+    this.$confirmedCountry.set('');
+    this.$currencyReview.set(undefined);
+    this.$loadingCurrency.set(false);
+    this.$savingCurrency.set(false);
+    this.$currencyError.set('');
+    this.$editingCurrency.set(false);
+    this.$currencyChoice.set('');
+  }
+
+  private focusAfterRender(focus: () => void): void {
+    const userID = this.userID;
+    afterNextRender(
+      {
+        write: () => {
+          if (this.userID === userID) focus();
+        },
+      },
+      { injector: this.injector },
+    );
   }
 }
