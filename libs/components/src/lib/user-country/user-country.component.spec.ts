@@ -1,12 +1,244 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
 import { ErrorLogger } from '@sneat/core';
 import { SneatUserService } from '@sneat/auth-core';
 import { ClassName } from '@sneat/ui';
-import { of, throwError, BehaviorSubject } from 'rxjs';
+import {
+  of,
+  throwError,
+  BehaviorSubject,
+  NEVER,
+  Observable,
+  Subject,
+} from 'rxjs';
 import { UserCountryComponent } from './user-country.component';
 import { CountriesLoaderService } from '../country-selector';
+
+// Runs first: the component caches the detected country for the whole file, so
+// the "could not be detected" case must come before any successful detection.
+describe('UserCountryComponent card', () => {
+  const countries = [
+    { id: 'FR', id3: 'FRA', emoji: '🇫🇷', title: 'France' },
+    { id: 'DE', id3: 'DEU', emoji: '🇩🇪', title: 'Germany' },
+    { id: 'GB', id3: 'GBR', emoji: '🇬🇧', title: 'United Kingdom' },
+  ];
+  let setUserCountry: ReturnType<typeof vi.fn>;
+  let save: Subject<void>;
+  let fixture: ComponentFixture<UserCountryComponent>;
+  let host: HTMLElement;
+
+  // Renders the card with the real country picker and real Ionic elements.
+  async function openCard({
+    countryID = undefined as string | undefined,
+    doNotHide = false,
+    detected = of('GB') as Observable<string>,
+  } = {}): Promise<void> {
+    const get = vi.fn(() => detected);
+    TestBed.configureTestingModule({
+      imports: [UserCountryComponent],
+      providers: [
+        {
+          provide: ErrorLogger,
+          useValue: { logError: vi.fn(), logErrorHandler: () => vi.fn() },
+        },
+        { provide: HttpClient, useValue: { get } },
+        {
+          provide: SneatUserService,
+          useValue: {
+            userState: new BehaviorSubject({ record: { countryID } }),
+            setUserCountry,
+          },
+        },
+        {
+          provide: CountriesLoaderService,
+          useValue: {
+            loadFailed: signal(false),
+            getCountries: () => Promise.resolve(countries),
+            getCountryByID: (id: string) =>
+              Promise.resolve(countries.find((c) => c.id === id)),
+          },
+        },
+      ],
+    });
+    fixture = TestBed.createComponent(UserCountryComponent);
+    fixture.componentRef.setInput('doNotHide', doNotHide);
+    host = fixture.nativeElement;
+    await settle();
+  }
+
+  async function settle(): Promise<void> {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+  }
+
+  beforeEach(() => {
+    save = new Subject<void>();
+    setUserCountry = vi.fn(() => save);
+  });
+
+  const button = (text: string) =>
+    [...host.querySelectorAll<HTMLElement>('ion-button')].find((b) =>
+      b.textContent?.includes(text),
+    );
+  const searchField = () => host.querySelector('sneat-country-input ion-input');
+  const dropdown = () =>
+    host.querySelector<HTMLElement & { value?: string }>(
+      'sneat-country-input ion-select',
+    );
+  const listed = () =>
+    [...host.querySelectorAll<HTMLElement>('ion-item[button]')].map((item) =>
+      item.textContent?.trim(),
+    );
+  const picker = () => host.querySelector('ion-card-content');
+
+  async function pickFromList(title: string): Promise<void> {
+    [...host.querySelectorAll<HTMLElement>('ion-item[button]')]
+      .find((item) => item.textContent?.includes(title))
+      ?.click();
+    await settle();
+  }
+
+  async function pickFromDropdown(id: string): Promise<void> {
+    const select = dropdown();
+    if (select) {
+      select.value = id;
+      select.dispatchEvent(
+        new CustomEvent('ionChange', { detail: { value: id } }),
+      );
+    }
+    await settle();
+  }
+
+  async function press(text: string): Promise<void> {
+    button(text)?.focus();
+    button(text)?.click();
+    await settle();
+  }
+
+  function expectSearchableList(): void {
+    expect(searchField()).not.toBeNull();
+    expect(dropdown()).toBeNull();
+    expect(listed()).toHaveLength(countries.length);
+  }
+
+  it('shows the searchable list when the country cannot be detected', async () => {
+    await openCard({
+      doNotHide: true,
+      detected: throwError(() => new Error('offline')),
+    });
+
+    expect(TestBed.inject(HttpClient).get).toHaveBeenCalled();
+    expectSearchableList();
+    expect(button('Back')).toBeUndefined();
+  });
+
+  it('shows the searchable list at once on "Choose another country"', async () => {
+    await openCard();
+    expect(host.textContent).toContain('Is 🇬🇧 United Kingdom your country');
+    expect(host.querySelector('sneat-country-input')).toBeNull();
+
+    await press('Choose another country');
+
+    expectSearchableList();
+    expect(setUserCountry).not.toHaveBeenCalled();
+  });
+
+  it('saves the detected country when the person confirms it, once', async () => {
+    await openCard();
+
+    await press('Yes, my primary residence');
+    await press('Yes, my primary residence');
+
+    expect(setUserCountry.mock.calls).toEqual([['GB']]);
+  });
+
+  it('returns to the empty list after a failed save, so the same country can be chosen again', async () => {
+    await openCard();
+    await press('Choose another country');
+    await pickFromList('France');
+    expect(dropdown()?.value).toBe('FR');
+
+    save.error(new Error('save failed'));
+    await settle();
+
+    expectSearchableList();
+    save = new Subject<void>();
+    await pickFromList('France');
+    expect(setUserCountry.mock.calls).toEqual([['FR'], ['FR']]);
+  });
+
+  it('does the same when the save fails immediately', async () => {
+    setUserCountry = vi.fn(() => throwError(() => new Error('save failed')));
+    await openCard();
+    await press('Choose another country');
+
+    await pickFromList('France');
+
+    expectSearchableList();
+    expect(picker()?.hasAttribute('inert')).toBe(false);
+  });
+
+  it('returns to the last saved country after a failed save', async () => {
+    await openCard({ countryID: 'GB', doNotHide: true });
+    await pickFromDropdown('FR');
+
+    save.error(new Error('save failed'));
+    await settle();
+
+    expect(dropdown()?.value).toBe('GB');
+    save = new Subject<void>();
+    await pickFromDropdown('FR');
+    expect(setUserCountry.mock.calls).toEqual([['FR'], ['FR']]);
+  });
+
+  it('starts no second save while one is running, and accepts one afterwards', async () => {
+    await openCard({ doNotHide: true, countryID: 'GB' });
+    expect(picker()?.hasAttribute('inert')).toBe(false);
+
+    await pickFromDropdown('FR');
+    expect(picker()?.hasAttribute('inert')).toBe(true);
+    await pickFromDropdown('DE');
+    expect(setUserCountry.mock.calls).toEqual([['FR']]);
+
+    save.next();
+    await settle();
+    expect(picker()?.hasAttribute('inert')).toBe(false);
+    expect(dropdown()?.value).toBe('FR');
+
+    save = new Subject<void>();
+    await pickFromDropdown('DE');
+    expect(setUserCountry.mock.calls).toEqual([['FR'], ['DE']]);
+  });
+
+  it('moves focus to the search field when the list opens', async () => {
+    await openCard();
+
+    await press('Choose another country');
+
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(
+        searchField()?.querySelector('input'),
+      ),
+    );
+  });
+
+  it('goes back to the question and focuses "Choose another country"', async () => {
+    await openCard();
+    await press('Choose another country');
+
+    await press('Back');
+
+    expect(host.textContent).toContain('United Kingdom your country');
+    expect(host.querySelector('sneat-country-input')).toBeNull();
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(button('Choose another country')),
+    );
+    expect(setUserCountry).not.toHaveBeenCalled();
+  });
+});
 
 describe('UserCountryComponent', () => {
   let component: UserCountryComponent;
@@ -102,6 +334,7 @@ describe('UserCountryComponent', () => {
   });
 
   it('should set user country when setCountry is called with valid countryID', () => {
+    userService.setUserCountry.mockReturnValue(NEVER);
     component['setCountry']('US');
     expect(component['$saving']()).toBe(true);
     expect(userService.setUserCountry).toHaveBeenCalledWith('US');
@@ -142,73 +375,5 @@ describe('UserCountryComponent', () => {
     expect(component['$detectingCountry']()).toBe(false);
     expect(component['$saving']()).toBe(false);
     expect(component.doNotHide()).toBe(false);
-  });
-});
-
-describe('UserCountryComponent card', () => {
-  const setUserCountry = vi.fn(() => of({}));
-
-  async function openCard(): Promise<{
-    fixture: ComponentFixture<UserCountryComponent>;
-    host: HTMLElement;
-  }> {
-    setUserCountry.mockClear();
-    await TestBed.configureTestingModule({
-      imports: [UserCountryComponent],
-      providers: [
-        { provide: ErrorLogger, useValue: { logError: vi.fn() } },
-        { provide: HttpClient, useValue: { get: () => of('GB') } },
-        {
-          provide: SneatUserService,
-          useValue: {
-            userState: new BehaviorSubject({ record: {} }),
-            setUserCountry,
-          },
-        },
-        {
-          provide: CountriesLoaderService,
-          useValue: {
-            getCountryByID: () =>
-              Promise.resolve({
-                id: 'GB',
-                emoji: '🇬🇧',
-                title: 'United Kingdom',
-              }),
-          },
-        },
-      ],
-    })
-      .overrideComponent(UserCountryComponent, {
-        set: { imports: [], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
-      })
-      .compileComponents();
-    const fixture = TestBed.createComponent(UserCountryComponent);
-    fixture.componentRef.setInput('doNotHide', true);
-    await fixture.whenStable();
-    fixture.detectChanges();
-    return { fixture, host: fixture.nativeElement };
-  }
-
-  const button = (host: HTMLElement, text: string) =>
-    [...host.querySelectorAll<HTMLElement>('ion-button')].find((b) =>
-      b.textContent?.includes(text),
-    );
-
-  it('opens the full country list when the detected country is wrong', async () => {
-    const { fixture, host } = await openCard();
-    expect(host.textContent).toContain('United Kingdom');
-    expect(host.querySelector('sneat-country-input')).toBeNull();
-
-    button(host, 'Choose another country')?.click();
-    fixture.detectChanges();
-
-    expect(host.querySelector('sneat-country-input')).not.toBeNull();
-    expect(setUserCountry).not.toHaveBeenCalled();
-  });
-
-  it('saves the detected country when the person confirms it', async () => {
-    const { host } = await openCard();
-    button(host, 'Yes, my primary residence')?.click();
-    expect(setUserCountry).toHaveBeenCalledWith('GB');
   });
 });

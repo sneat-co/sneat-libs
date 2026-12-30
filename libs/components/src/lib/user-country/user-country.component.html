@@ -4,13 +4,28 @@
 @if (doNotHide() || ($ipCountry() && !userHasCountry)) {
   <ion-card>
     @if (userHasCountry || !$ipCountry() || $choosingCountry()) {
-      <ion-card-content>
-        <sneat-country-input
-          label="Country of residence"
-          [canReset]="false"
-          [countryID]="userCountryID || ''"
-          (countryIDChange)="onCountryOfResidenceChanged($event)"
-        />
+      <ion-card-content
+        [attr.inert]="$saving() ? '' : null"
+        [attr.aria-busy]="$saving()"
+      >
+        @for (version of [$pickerVersion()]; track version) {
+          <sneat-country-input
+            label="Country of residence"
+            [canReset]="false"
+            [countryID]="userHasCountry ? userCountryID : ''"
+            (countryIDChange)="onCountryOfResidenceChanged($event)"
+          />
+        }
+        @if ($choosingCountry() && $ipCountry() && !userHasCountry) {
+          <ion-button
+            fill="clear"
+            [disabled]="$saving()"
+            (click)="backToQuestion()"
+          >
+            <ion-icon name="arrow-back-outline" slot="start" />
+            <ion-label style="text-transform: none">Back</ion-label>
+          </ion-button>
+        }
       </ion-card-content>
     } @else {
       <ion-card-header>
@@ -35,9 +50,10 @@
           >
         </ion-button>
         <ion-button
+          class="sneat-choose-country"
           color="light"
           [disabled]="$saving()"
-          (click)="$choosingCountry.set(true)"
+          (click)="chooseCountry()"
         >
           <ion-icon name="list-outline" slot="start" />
           <ion-label style="text-transform: none"
