@@ -25,6 +25,11 @@ describe('UserCountryComponent card', () => {
   ];
   let setUserCountry: ReturnType<typeof vi.fn>;
   let save: Subject<void>;
+  let logError: ReturnType<typeof vi.fn>;
+  let userState: BehaviorSubject<{
+    user: { uid: string };
+    record: { countryID?: string };
+  }>;
   let fixture: ComponentFixture<UserCountryComponent>;
   let host: HTMLElement;
 
@@ -35,20 +40,21 @@ describe('UserCountryComponent card', () => {
     detected = of('GB') as Observable<string>,
   } = {}): Promise<void> {
     const get = vi.fn(() => detected);
+    userState = new BehaviorSubject({
+      user: { uid: 'a' },
+      record: { countryID },
+    });
     TestBed.configureTestingModule({
       imports: [UserCountryComponent],
       providers: [
         {
           provide: ErrorLogger,
-          useValue: { logError: vi.fn(), logErrorHandler: () => vi.fn() },
+          useValue: { logError, logErrorHandler: () => vi.fn() },
         },
         { provide: HttpClient, useValue: { get } },
         {
           provide: SneatUserService,
-          useValue: {
-            userState: new BehaviorSubject({ record: { countryID } }),
-            setUserCountry,
-          },
+          useValue: { userState, setUserCountry },
         },
         {
           provide: CountriesLoaderService,
@@ -75,6 +81,7 @@ describe('UserCountryComponent card', () => {
   }
 
   beforeEach(() => {
+    logError = vi.fn();
     save = new Subject<void>();
     setUserCountry = vi.fn(() => save);
   });
@@ -238,6 +245,83 @@ describe('UserCountryComponent card', () => {
     );
     expect(setUserCountry).not.toHaveBeenCalled();
   });
+
+  // Longer than the delay before the card moves focus.
+  const afterFocusDelay = () =>
+    new Promise((resolve) => setTimeout(resolve, 200));
+
+  it('puts focus back on the dropdown after a successful save', async () => {
+    await openCard({ countryID: 'GB', doNotHide: true });
+    // Ionic keeps focus in the popover, outside the card, while it is chosen.
+    const popover = document.body.appendChild(document.createElement('div'));
+    popover.className = 'select-popover';
+    popover.tabIndex = 0;
+    popover.focus();
+    await pickFromDropdown('FR');
+
+    save.next();
+    await settle();
+    await afterFocusDelay();
+    expect(document.activeElement).toBe(popover); // still closing
+    popover.remove();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(dropdown()));
+  });
+
+  it('puts focus back on the dropdown after a failed save', async () => {
+    await openCard({ countryID: 'GB', doNotHide: true });
+    const before = dropdown();
+    before?.focus();
+    await pickFromDropdown('FR');
+
+    save.error(new Error('save failed'));
+    await settle();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(dropdown()));
+    expect(dropdown()).not.toBe(before);
+  });
+
+  it('leaves focus where the person moved it while saving', async () => {
+    await openCard({ countryID: 'GB', doNotHide: true });
+    dropdown()?.focus();
+    await pickFromDropdown('FR');
+    const elsewhere = document.body.appendChild(
+      document.createElement('button'),
+    );
+    elsewhere.focus();
+
+    save.next();
+    await settle();
+    await afterFocusDelay();
+
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
+  it('ignores a late answer after another person has signed in', async () => {
+    await openCard({ countryID: 'GB', doNotHide: true });
+    await pickFromDropdown('FR');
+    userState.next({ user: { uid: 'b' }, record: { countryID: 'DE' } });
+    await settle();
+    expect(picker()?.hasAttribute('inert')).toBe(false);
+
+    save.next();
+    save.error(new Error('late'));
+    await settle();
+
+    expect(dropdown()?.value).toBe('DE');
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late failure after the card is destroyed', async () => {
+    await openCard({ countryID: 'GB', doNotHide: true });
+    await pickFromDropdown('FR');
+    fixture.destroy();
+
+    save.error(new Error('late'));
+
+    expect(logError).not.toHaveBeenCalled();
+  });
 });
 
 describe('UserCountryComponent', () => {
@@ -330,7 +414,7 @@ describe('UserCountryComponent', () => {
       'setCountry',
     );
     component['onCountryOfResidenceChanged']('US');
-    expect(setCountrySpy).toHaveBeenCalledWith('US');
+    expect(setCountrySpy).toHaveBeenCalledWith('US', false);
   });
 
   it('should set user country when setCountry is called with valid countryID', () => {

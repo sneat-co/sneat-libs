@@ -3,6 +3,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   effect,
   ElementRef,
   OnDestroy,
@@ -76,10 +77,25 @@ export class UserCountryComponent
 
   public readonly doNotHide = input(false);
 
+  /** The signed-in person, and how many times another one has replaced them. */
+  private uid?: string;
+  private accountChanges = 0;
+  private isDestroyed = false;
+  private focusTimer?: ReturnType<typeof setTimeout>;
+
   private trackUserRecord(): void {
     this.userService.userState
       .pipe(takeUntil(this.destroyed$))
       .subscribe((user) => {
+        const uid = user.user?.uid;
+        if (uid) {
+          if (this.uid && uid !== this.uid) {
+            this.accountChanges++;
+            this.$choosingCountry.set(false);
+            this.onSaveEnded();
+          }
+          this.uid = uid;
+        }
         if (user.record) {
           this.$userCountryID.set(user?.record?.countryID || '--');
         }
@@ -88,6 +104,10 @@ export class UserCountryComponent
 
   constructor() {
     super();
+    inject(DestroyRef).onDestroy(() => {
+      this.isDestroyed = true;
+      clearTimeout(this.focusTimer);
+    });
     this.trackUserRecord();
     // this.getIpCountry();
     effect(() => {
@@ -107,21 +127,22 @@ export class UserCountryComponent
       // Keeps the picker open if the save fails.
       this.$choosingCountry.set(true);
     }
-    this.setCountry(countryID);
+    const focused = document.activeElement;
+    // The dropdown's popover is rendered outside the card.
+    const hadFocus =
+      !!this.pickerElement()?.contains(focused) ||
+      !!focused?.closest('.select-popover');
+    this.setCountry(countryID, hadFocus);
   }
 
   protected chooseCountry(): void {
     this.$choosingCountry.set(true);
-    this.afterIonicRender(() => {
-      const search =
-        this.host.nativeElement.querySelector<HTMLIonInputElement>('ion-input');
-      void search?.setFocus();
-    });
+    this.focusPicker();
   }
 
   protected backToQuestion(): void {
     this.$choosingCountry.set(false);
-    this.afterIonicRender(() => {
+    this.focusLater(() => {
       const button = this.host.nativeElement.querySelector(
         '.sneat-choose-country',
       );
@@ -130,9 +151,36 @@ export class UserCountryComponent
     });
   }
 
-  /** Ionic elements cannot take focus until they have rendered. */
-  private afterIonicRender(callback: () => void): void {
-    setTimeout(callback, 100);
+  private pickerElement(): Element | null {
+    return this.host.nativeElement.querySelector('ion-card-content');
+  }
+
+  /** Focuses the picker's control: the dropdown, or else the search field. */
+  private focusPicker(): void {
+    this.focusLater(() => {
+      const dropdown = this.pickerElement()?.querySelector('ion-select');
+      if (dropdown) {
+        (dropdown.shadowRoot?.querySelector('button') ?? dropdown).focus();
+        return;
+      }
+      void this.pickerElement()?.querySelector('ion-input')?.setFocus();
+    });
+  }
+
+  /**
+   * Ionic elements cannot take focus until they have rendered. Focus is moved
+   * only if the person has not put it somewhere else in the meantime.
+   */
+  private focusLater(focus: () => void): void {
+    clearTimeout(this.focusTimer);
+    this.focusTimer = setTimeout(() => {
+      const focused = document.activeElement;
+      if (focused?.closest('.select-popover')) {
+        this.focusLater(focus); // the popover is still closing
+      } else if (!focused || focused === document.body) {
+        focus();
+      }
+    }, 100);
   }
 
   private getIpCountry(): void {
@@ -185,24 +233,39 @@ export class UserCountryComponent
     });
   }
 
-  protected setCountry(countryID?: string): void {
+  protected setCountry(countryID?: string, refocusPicker = false): void {
     if (!countryID || this.$saving()) {
       return;
     }
     this.$saving.set(true);
+    const account = this.accountChanges;
+    // The request is not cancelled, but a late answer must change nothing.
+    const isStale = () => this.isDestroyed || account !== this.accountChanges;
+    const end = () => {
+      this.onSaveEnded();
+      if (refocusPicker) {
+        this.focusPicker();
+      }
+    };
     this.userService.setUserCountry(countryID).subscribe({
       next: () => {
+        if (isStale()) {
+          return;
+        }
         // console.log('UserCountryComponent: User country set to', countryID);
         this.$userCountryID.set(countryID);
         this.$choosingCountry.set(false);
-        this.onSaveEnded();
+        end();
       },
       error: (err) => {
+        if (isStale()) {
+          return;
+        }
         this.errorLogger.logError(
           err,
           'UserCountryComponent: Failed to set user country',
         );
-        this.onSaveEnded();
+        end();
       },
     });
   }
