@@ -1,3 +1,13 @@
+## 0.27.70 (2026-12-30)
+
+### 🩹 Fixes
+
+- Preserve focus when the registration country record arrives before the save response. ([74de3c4](https://github.com/sneat-co/sneat-libs/commit/74de3c4))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.69 (2026-12-30)
 
 ### 🩹 Fixes
