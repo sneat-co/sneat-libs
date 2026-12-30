@@ -243,6 +243,17 @@ export class SpaceService {
     return this.sneatApiService.post('spaces/restore_space', { spaceID });
   }
 
+  /**
+   * Gives a Space a new title, for all its members. For its owners and admins.
+   * A personal or an archived Space can not be renamed.
+   */
+  public updateSpaceTitle(spaceID: string, title: string): Observable<void> {
+    return this.sneatApiService.post('spaces/update_space_title', {
+      spaceID,
+      title,
+    });
+  }
+
   public updateRelated(request: IUpdateRelatedRequest): Observable<void> {
     return this.sneatApiService.post('space/update_related', request);
   }
