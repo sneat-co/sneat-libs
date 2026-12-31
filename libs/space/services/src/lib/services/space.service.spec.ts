@@ -133,4 +133,15 @@ describe('SpaceService', () => {
       title: 'New name',
     });
   });
+
+  it('setSpaceTimezone posts the space ID and the IANA name', async () => {
+    post.mockReturnValue(of(undefined));
+    await firstValueFrom(
+      TestBed.inject(SpaceService).setSpaceTimezone('s1', 'Europe/Dublin'),
+    );
+    expect(post).toHaveBeenCalledExactlyOnceWith('spaces/set_space_timezone', {
+      spaceID: 's1',
+      timezone: 'Europe/Dublin',
+    });
+  });
 });

@@ -254,6 +254,14 @@ export class SpaceService {
     });
   }
 
+  /** @param timezone an IANA name, e.g. `Europe/Dublin` */
+  public setSpaceTimezone(spaceID: string, timezone: string): Observable<void> {
+    return this.sneatApiService.post('spaces/set_space_timezone', {
+      spaceID,
+      timezone,
+    });
+  }
+
   public updateRelated(request: IUpdateRelatedRequest): Observable<void> {
     return this.sneatApiService.post('space/update_related', request);
   }
