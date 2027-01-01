@@ -21,7 +21,9 @@ export const REFERRAL_CODE_MAX_AGE_DAYS = 30;
 /** Browser storage is scoped to the current origin; the server validates the product. */
 export const REFERRAL_CODES_STORAGE_KEY = 'sneat.referral-codes';
 
-const referralCodePattern = /^mi_[A-Za-z0-9_-]{32}$/;
+/** A short public code (7 characters without vowels and look-alikes) or an older long ID. */
+const referralCodePattern =
+  /^(?:[2-9BCDFGHJKMNPQRSTVWXYZ]{7}|mi_[A-Za-z0-9_-]{32})$/;
 const referralSourcePattern = /^[a-z0-9_-]{1,32}$/;
 const maxAgeMs = REFERRAL_CODE_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
 /** Recognize decoded credential keys, including namespaced and bracketed form fields. */
