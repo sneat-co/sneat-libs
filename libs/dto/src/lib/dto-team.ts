@@ -10,6 +10,11 @@ import { ISpaceMetric } from './dto-team-metric';
 export interface ISpaceDbo extends ISpaceBrief, ITotalsHolder {
   readonly countryID: string;
   readonly userIDs: string[];
+  /** Absent until a member sets it. */
+  readonly timezone?: {
+    readonly iana: string;
+    readonly offsetMinutes?: number;
+  };
   // readonly members?: IMemberBrief[];
   // readonly assets?: IAssetBrief[];
   // readonly contacts?: IContactBrief[];
