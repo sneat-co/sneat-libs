@@ -1,3 +1,13 @@
+## 0.27.71 (2027-01-01)
+
+### 🩹 Fixes
+
+- Referral links take short codes next to the long ones. ([8b2e710](https://github.com/sneat-co/sneat-libs/commit/8b2e710))
+
+### ❤️ Thank You
+
+- Alexander Trakhimenok
+
 ## 0.27.70 (2026-12-30)
 
 ### 🩹 Fixes
