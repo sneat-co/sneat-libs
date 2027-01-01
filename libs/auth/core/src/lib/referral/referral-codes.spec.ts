@@ -18,7 +18,9 @@ describe('referral codes on the device', () => {
 
   it('recognises only the referral code shape', () => {
     expect(isReferralCode(code(1))).toBe(true);
-    expect(isReferralCode('mi_short')).toBe(false);
+    expect(isReferralCode('K7M4PXQ')).toBe(true);
+    for (const other of ['mi_short', 'K7M4PX', 'K7M4PXQ2R', 'K7M4PXA', 'k7m4pxq'])
+      expect(isReferralCode(other)).toBe(false);
     expect(isReferralCode(42)).toBe(false);
   });
 
@@ -29,6 +31,11 @@ describe('referral codes on the device', () => {
       { code: code(1), source: 'x', at: now.toISOString() },
       { code: code(2), at: later(1).toISOString() },
     ]);
+  });
+
+  it('captures a short code from a link', () => {
+    expect(rememberReferralCode('K7M4PXQ', 'x', now)).toBe(true);
+    expect(readReferralCodes(now).map((c) => c.code)).toEqual(['K7M4PXQ']);
   });
 
   it('drops an invalid source but keeps the code', () => {
